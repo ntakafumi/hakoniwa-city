@@ -1,0 +1,650 @@
+{
+  "name": "japan-city",
+  "label": "日本の市街地",
+  "description": "昼の日本の街。瓦屋根の家、商店、マンション、雑居ビル、電柱、並木。数値と色を変えると別の街になる。",
+  "mood": {
+    "skyTop": "#4f9ee6",
+    "skyHorizon": "#d9eef7",
+    "fog": "#d6e8ef",
+    "fogDensity": 0.0011,
+    "sunColor": "#fff2d9",
+    "sunIntensity": 3.7,
+    "sunDirection": [-0.5, 0.78, 0.38],
+    "ambientSky": "#bcd4ff",
+    "ambientGround": "#b9b29c",
+    "ambientIntensity": 0.98,
+    "exposure": 1.0,
+    "clouds": 9
+  },
+  "ground": {
+    "ballast": "#8d877c",
+    "lot": "#a29d92",
+    "grass": "#7daa5c",
+    "wood": "#5c8f4d",
+    "sand": "#d8cfae",
+    "plaza": "#c6bfb1",
+    "cemetery": "#a6a89c",
+    "play": "#cdb98f",
+    "farm": "#9fae68",
+    "riverbed": "#8f8c79",
+    "asphalt": "#5f6163",
+    "sidewalk": "#b9b7af",
+    "curb": "#d8d6ce",
+    "paving": "#a9a094",
+    "pavingJoint": "#8f877c",
+    "footpath": "#bdb5a6",
+    "line": "#f1f1ec",
+    "lineYellow": "#e6c23a",
+    "base": "#7f7461"
+  },
+  "roadClass": {
+    "rail": "rail",
+    "transit": "rail",
+    "motorway": "arterial",
+    "trunk": "arterial",
+    "primary": "arterial",
+    "secondary": "street",
+    "tertiary": "street",
+    "minor": "lane",
+    "service": "alley",
+    "track": "footpath",
+    "path": "footpath",
+    "path/pedestrian": "promenade",
+    "path/footway": "footpath",
+    "path/cycleway": "footpath",
+    "path/steps": "steps",
+    "busway": "street",
+    "raceway": "lane"
+  },
+  "roads": {
+    "rail": {
+      "width": 3.6,
+      "sidewalk": 0,
+      "center": "",
+      "edgeLine": false,
+      "zebra": false,
+      "surface": "rail",
+      "order": 0
+    },
+    "arterial": {
+      "width": 13.0,
+      "sidewalk": 3.2,
+      "center": "yellow",
+      "edgeLine": false,
+      "zebra": true,
+      "surface": "asphalt",
+      "order": 6
+    },
+    "street": {
+      "width": 8.0,
+      "sidewalk": 2.0,
+      "center": "dashed",
+      "edgeLine": false,
+      "zebra": true,
+      "surface": "asphalt",
+      "order": 5
+    },
+    "lane": {
+      "width": 5.0,
+      "sidewalk": 0,
+      "center": "",
+      "edgeLine": true,
+      "zebra": false,
+      "surface": "asphalt",
+      "order": 4
+    },
+    "alley": {
+      "width": 3.2,
+      "sidewalk": 0,
+      "center": "",
+      "edgeLine": false,
+      "zebra": false,
+      "surface": "asphalt",
+      "order": 3
+    },
+    "promenade": {
+      "width": 4.5,
+      "sidewalk": 0,
+      "center": "",
+      "edgeLine": false,
+      "zebra": false,
+      "surface": "paving",
+      "order": 2
+    },
+    "footpath": {
+      "width": 2.0,
+      "sidewalk": 0,
+      "center": "",
+      "edgeLine": false,
+      "zebra": false,
+      "surface": "footpath",
+      "order": 1
+    },
+    "steps": {
+      "width": 2.2,
+      "sidewalk": 0,
+      "center": "",
+      "edgeLine": false,
+      "zebra": false,
+      "surface": "steps",
+      "order": 1
+    }
+  },
+  "water": {
+    "color": "#4a9aa6",
+    "opacity": 0.88,
+    "depth": 1.5,
+    "drop": 0.35,
+    "streamWidth": {
+      "river": 9,
+      "canal": 5,
+      "stream": 3,
+      "ditch": 1.4,
+      "drain": 1.4
+    }
+  },
+  "areaClass": {
+    "grass": "grass",
+    "park": "grass",
+    "garden": "grass",
+    "recreation_ground": "grass",
+    "golf": "grass",
+    "meadow": "grass",
+    "wood": "wood",
+    "forest": "wood",
+    "cemetery": "cemetery",
+    "sand": "sand",
+    "beach": "sand",
+    "pitch": "play",
+    "playground": "play",
+    "plaza": "plaza",
+    "pier": "plaza",
+    "farmland": "farm"
+  },
+  "zoneClass": {
+    "residential": "residential",
+    "suburb": "residential",
+    "neighbourhood": "residential",
+    "commercial": "commercial",
+    "retail": "commercial",
+    "industrial": "industrial",
+    "school": "public",
+    "university": "public",
+    "college": "public",
+    "hospital": "public",
+    "library": "public"
+  },
+  "poiGroups": {
+    "worship": ["place_of_worship"],
+    "shop": ["shop", "clothing_store", "grocery", "restaurant", "cafe", "bar", "fast_food", "bakery", "beer", "ice_cream", "pharmacy", "hairdresser", "alcohol_shop", "art_gallery", "bank", "post"],
+    "lodging": ["lodging"],
+    "public": ["hospital", "library", "town_hall", "police", "museum", "theatre", "school", "college", "fire_station"]
+  },
+  "classify": [
+    {
+      "kind": "shrine",
+      "when": {
+        "poi": "worship",
+        "poiSubclass": "shinto",
+        "minArea": 30
+      }
+    },
+    {
+      "kind": "temple",
+      "when": {
+        "poi": "worship",
+        "minArea": 45
+      }
+    },
+    {
+      "kind": "shed",
+      "when": {
+        "maxArea": 20
+      }
+    },
+    {
+      "kind": "tower",
+      "when": {
+        "minHeight": 45
+      }
+    },
+    {
+      "kind": "public",
+      "when": {
+        "poi": "public",
+        "minArea": 250
+      }
+    },
+    {
+      "kind": "public",
+      "when": {
+        "zone": "public",
+        "minArea": 250
+      }
+    },
+    {
+      "kind": "office",
+      "when": {
+        "minHeight": 14,
+        "road": ["arterial", "street"],
+        "maxRoadDist": 30
+      }
+    },
+    {
+      "kind": "apartment",
+      "when": {
+        "minHeight": 11
+      }
+    },
+    {
+      "kind": "warehouse",
+      "when": {
+        "zone": "industrial",
+        "minArea": 300
+      }
+    },
+    {
+      "kind": "office",
+      "when": {
+        "poi": "shop",
+        "minArea": 320
+      }
+    },
+    {
+      "kind": "office",
+      "when": {
+        "road": ["arterial"],
+        "maxRoadDist": 26,
+        "minArea": 150
+      }
+    },
+    {
+      "kind": "apartment",
+      "when": {
+        "poi": "lodging",
+        "minArea": 260
+      }
+    },
+    {
+      "kind": "shop",
+      "when": {
+        "poi": "shop"
+      }
+    },
+    {
+      "kind": "shop",
+      "when": {
+        "road": ["arterial", "street", "promenade"],
+        "maxRoadDist": 13,
+        "maxArea": 320
+      }
+    },
+    {
+      "kind": "apartment",
+      "when": {
+        "minArea": 420
+      }
+    },
+    {
+      "kind": "townhouse",
+      "when": {
+        "maxWidth": 6.6,
+        "minAspect": 1.5,
+        "maxArea": 170
+      }
+    },
+    {
+      "kind": "townhouse",
+      "when": {
+        "poi": "lodging"
+      }
+    },
+    {
+      "kind": "apartment",
+      "when": {
+        "minArea": 230
+      }
+    },
+    {
+      "kind": "house"
+    }
+  ],
+  "kinds": {
+    "house": {
+      "label": "戸建て",
+      "levels": [2, 2],
+      "floor": 2.8,
+      "ground": 2.9,
+      "roof": ["gable", "gable", "hip", "gable", "hip", "flat"],
+      "pitch": 0.48,
+      "eave": 0.45,
+      "facade": "house",
+      "bay": 3.2,
+      "walls": ["#e9e2d3", "#d9cdb8", "#e4dccb", "#cfd4cf", "#e8d9c4", "#c9bca6", "#dedad2", "#f0eee8", "#e3d3a6", "#c9a58d", "#a9b29d", "#9c9fa0", "#7b6453", "#454a50", "#3c4858", "#b9c4cc"],
+      "roofs": ["#4b5258", "#5c5148", "#3f4a55", "#6a4a3e", "#565b52", "#7c4234", "#36495f", "#44584c", "#2f3234", "#8a8d8c"],
+      "vary": { "lower": 0.14, "upper": 0.12 },
+      "roofTexture": "kawara",
+      "planters": 0.55,
+      "bikes": 0.18
+    },
+    "townhouse": {
+      "label": "町家・長屋",
+      "levels": [2, 2],
+      "floor": 2.6,
+      "ground": 2.8,
+      "roof": ["street-gable"],
+      "pitch": 0.42,
+      "eave": 0.5,
+      "pent": true,
+      "facade": "townhouse",
+      "bay": 2.7,
+      "walls": ["#6b5443", "#5a4638", "#7a6350", "#4f4037", "#8a7461", "#3f342c", "#9a8468", "#5d5148"],
+      "roofs": ["#484d52", "#3e4347", "#52575b"],
+      "roofTexture": "kawara",
+      "planters": 0.6,
+      "bikes": 0.2,
+      "vary": { "lower": 0.15, "upper": 0.0 }
+    },
+    "shop": {
+      "label": "商店",
+      "levels": [2, 3],
+      "floor": 3.0,
+      "ground": 3.3,
+      "roof": ["flat", "flat", "street-gable"],
+      "pitch": 0.35,
+      "eave": 0.3,
+      "parapet": 0.5,
+      "facade": "shop",
+      "bay": 3.4,
+      "awning": 0.7,
+      "sign": 0.85,
+      "sideSign": 0.35,
+      "walls": ["#e6e0d6", "#d8d2c4", "#c9c4bb", "#e9dcc6", "#bfc7c9", "#d7c3b0", "#e2c9a0", "#b98f6a", "#8a8f93", "#f0ede6", "#a7b8b0", "#d5b9a8", "#575c61"],
+      "roofs": ["#8a8d8c", "#6f7476", "#5a5f63"],
+      "roofTexture": "flat",
+      "planters": 0.25,
+      "bikes": 0.3,
+      "lantern": 0.2,
+      "lanternColors": ["#c8402d"],
+      "vary": { "lower": 0.2, "upper": 0.2 }
+    },
+    "apartment": {
+      "label": "マンション",
+      "levels": [4, 8],
+      "floor": 2.9,
+      "ground": 3.2,
+      "roof": ["flat"],
+      "parapet": 0.7,
+      "balcony": true,
+      "rooftop": ["tank", "stair", "units"],
+      "facade": "apartment",
+      "bay": 3.6,
+      "walls": ["#e7e3da", "#d6cfc2", "#cbbfae", "#b9a48f", "#dcdfe0", "#c2c8cc", "#e9e4d6", "#c9b8a0", "#b08c74", "#8f9aa0", "#f2f0ea", "#cdbfae", "#a9b7ae", "#6f7478"],
+      "roofs": ["#8d908f", "#7b807f"],
+      "roofTexture": "flat",
+      "bikes": 0.5,
+      "vary": { "lower": 0.2, "upper": 0.2 }
+    },
+    "office": {
+      "label": "雑居ビル・オフィス",
+      "levels": [4, 9],
+      "floor": 3.3,
+      "ground": 3.8,
+      "roof": ["flat"],
+      "parapet": 0.8,
+      "rooftop": ["units", "units", "billboard", "stair"],
+      "facade": "office",
+      "bay": 3.0,
+      "sign": 0.6,
+      "sideSign": 0.7,
+      "groundShop": true,
+      "walls": ["#d9dcdc", "#c5cace", "#b7b2a8", "#e2ddd2", "#a9b3b8", "#cfc6b8", "#e6e2d8", "#b7a58f", "#8c9aa3", "#6e7880", "#d2c7b6", "#9c8674", "#f0efe9", "#737b82"],
+      "roofs": ["#85898a", "#74797b"],
+      "roofTexture": "flat",
+      "vary": { "lower": 0.2, "upper": 0.2 }
+    },
+    "tower": {
+      "label": "高層ビル",
+      "levels": [14, 30],
+      "floor": 3.6,
+      "ground": 4.5,
+      "roof": ["flat"],
+      "parapet": 1.0,
+      "rooftop": ["units", "stair"],
+      "facade": "tower",
+      "bay": 2.4,
+      "walls": ["#9fb4c2", "#8aa1b3", "#b4c2c8", "#7f93a3", "#c9d1d6", "#a7b3b9", "#d9d4c8", "#7d8a93", "#b8a996", "#5f6c76"],
+      "roofs": ["#7d8284"],
+      "roofTexture": "flat"
+    },
+    "public": {
+      "label": "学校・公共施設",
+      "levels": [3, 4],
+      "floor": 3.5,
+      "ground": 3.6,
+      "roof": ["flat"],
+      "parapet": 0.6,
+      "rooftop": ["units", "stair"],
+      "facade": "public",
+      "bay": 3.8,
+      "walls": ["#ece8dd", "#e2dccb", "#d5d8d3", "#e3ddcf", "#c8b79e", "#b9c0c2", "#a58f7a"],
+      "roofs": ["#8b8f8d"],
+      "roofTexture": "flat",
+      "vary": { "lower": 0.2, "upper": 0.2 }
+    },
+    "warehouse": {
+      "label": "倉庫・工場",
+      "levels": [1, 2],
+      "floor": 4.5,
+      "ground": 4.5,
+      "roof": ["gable"],
+      "pitch": 0.2,
+      "eave": 0.2,
+      "facade": "warehouse",
+      "bay": 5.0,
+      "walls": ["#b8bcbd", "#a9b3b0", "#c7bfb0"],
+      "roofs": ["#6d7f8c", "#7c8a80", "#8b6f62"],
+      "roofTexture": "metal"
+    },
+    "temple": {
+      "label": "寺",
+      "levels": [1, 1],
+      "floor": 4.2,
+      "ground": 4.2,
+      "roof": ["hip"],
+      "pitch": 0.62,
+      "eave": 1.5,
+      "podium": 0.6,
+      "facade": "temple",
+      "bay": 2.6,
+      "walls": ["#ece6d8", "#e3dccb"],
+      "roofs": ["#3f4448", "#484d50"],
+      "roofTexture": "kawara"
+    },
+    "shrine": {
+      "label": "神社",
+      "levels": [1, 1],
+      "floor": 3.8,
+      "ground": 3.8,
+      "roof": ["gable"],
+      "pitch": 0.7,
+      "eave": 1.2,
+      "podium": 0.5,
+      "torii": true,
+      "facade": "shrine",
+      "bay": 2.4,
+      "walls": ["#e9e3d5"],
+      "roofs": ["#4c6b5c", "#5d4a3c"],
+      "roofTexture": "metal"
+    },
+    "shed": {
+      "label": "物置・小屋",
+      "levels": [1, 1],
+      "floor": 2.4,
+      "ground": 2.4,
+      "roof": ["flat"],
+      "parapet": 0.0,
+      "facade": "shed",
+      "bay": 2.4,
+      "walls": ["#9aa39f", "#b3a892", "#8b9499", "#a39a8d"],
+      "roofs": ["#6f7678", "#7d6f63"],
+      "roofTexture": "metal"
+    }
+  },
+  "signs": {
+    "texts": ["喫茶", "書店", "薬", "酒", "花", "そば", "うどん", "寿司", "お茶", "米", "パン", "理容", "洋品", "文具", "食堂", "旅館", "甘味", "珈琲", "古書", "呉服"],
+    "colors": [
+      ["#b3312b", "#ffffff"],
+      ["#1f4e79", "#ffffff"],
+      ["#f3ead7", "#3a2f25"],
+      ["#2f6b4f", "#f6f1e3"],
+      ["#f0c648", "#2b2b2b"],
+      ["#3b3b3b", "#f1e9d6"],
+      ["#ffffff", "#c0392b"]
+    ],
+    "awnings": ["#b5443c", "#2f5d86", "#3d7a5a", "#d9b44a", "#6b4c3b", "#e8e2d2", "#34495e"]
+  },
+  "trees": {
+    "species": {
+      "broadleaf": {
+        "trunk": "#6f5540",
+        "leaves": ["#5f9a4c", "#6ea857", "#4f8a46"],
+        "height": [5.5, 9],
+        "shape": "round"
+      },
+      "zelkova": {
+        "trunk": "#6a5545",
+        "leaves": ["#6aa04f", "#7bb05c"],
+        "height": [8, 12],
+        "shape": "vase"
+      },
+      "conifer": {
+        "trunk": "#5d4636",
+        "leaves": ["#3f7147", "#356a43"],
+        "height": [7, 12],
+        "shape": "cone"
+      },
+      "sakura": {
+        "trunk": "#4d3b33",
+        "leaves": ["#f2bfd0", "#f6cfdb", "#eeb0c6"],
+        "height": [5, 7.5],
+        "shape": "round"
+      },
+      "ginkgo": {
+        "trunk": "#6b5a48",
+        "leaves": ["#7fae4f", "#8dba58", "#72a247"],
+        "height": [9, 14],
+        "shape": "column"
+      },
+      "pine": {
+        "trunk": "#5a4336",
+        "leaves": ["#3d6e45", "#356640", "#467a4c"],
+        "height": [5.5, 9],
+        "shape": "pads"
+      },
+      "willow": {
+        "trunk": "#5f5142",
+        "leaves": ["#86b25a", "#94bd66"],
+        "height": [6, 9],
+        "shape": "weep"
+      },
+      "maple": {
+        "trunk": "#5d4a3c",
+        "leaves": ["#6fa851", "#82b55a", "#5f9a4a"],
+        "height": [4, 6.5],
+        "shape": "round"
+      },
+      "camphor": {
+        "trunk": "#5b4a3b",
+        "leaves": ["#4f8a46", "#5a964c", "#447c40"],
+        "height": [9, 13],
+        "shape": "dome"
+      },
+      "shrub": {
+        "trunk": "#5f4a39",
+        "leaves": ["#5a9148", "#6c9f50", "#4c8442"],
+        "height": [1.0, 1.8],
+        "shape": "bush"
+      },
+      "potted": {
+        "trunk": "#b5654a",
+        "leaves": ["#5a9148", "#7fae5a"],
+        "height": [0.85, 1.25],
+        "shape": "pot"
+      }
+    },
+    "density": {
+      "wood": 0.022,
+      "grass": 0.007,
+      "cemetery": 0.002,
+      "lot": 0.0045,
+      "play": 0.002
+    },
+    "mix": {
+      "wood": ["broadleaf", "camphor", "conifer", "zelkova", "maple", "pine"],
+      "grass": ["broadleaf", "sakura", "zelkova", "maple", "ginkgo", "camphor", "pine", "shrub", "shrub"],
+      "lot": ["shrub", "shrub", "shrub", "maple", "pine", "broadleaf", "conifer"],
+      "cemetery": ["conifer", "pine", "shrub"],
+      "play": ["sakura", "broadleaf"]
+    },
+    "street": {
+      "roads": ["arterial", "street"],
+      "spacing": 13,
+      "species": ["zelkova", "ginkgo", "broadleaf", "ginkgo"]
+    },
+    "riverside": {
+      "spacing": 9,
+      "band": [2.5, 9],
+      "species": ["sakura", "sakura", "willow", "willow", "broadleaf", "shrub"]
+    }
+  },
+  "props": {
+    "railway": {
+      "poleSpacing": 36,
+      "crossingRoads": ["arterial", "street", "lane", "alley"]
+    },
+    "lanternLine": {
+      "roads": ["promenade"],
+      "spacing": 11,
+      "colors": ["#c8402d", "#efe6cf"]
+    },
+    "lotEdge": {
+      "roads": ["street", "lane", "alley"],
+      "kinds": ["house", "apartment", "townhouse"],
+      "styles": ["block", "hedge", "fence", "hedge"]
+    },
+    "utilityPole": {
+      "roads": ["lane", "alley", "street"],
+      "spacing": 30
+    },
+    "streetLamp": {
+      "roads": ["arterial", "street", "promenade"],
+      "spacing": 26
+    },
+    "vending": {
+      "perShop": 0.22
+    },
+    "cars": {
+      "roads": ["arterial", "street", "lane"],
+      "spacing": {
+        "arterial": 22,
+        "street": 34,
+        "lane": 60
+      },
+      "colors": ["#f4f4f2", "#e3e5e6", "#c8cdd0", "#9aa3a8", "#3a4046", "#b0282d", "#2f5f98", "#e9e4d4", "#4f7a66", "#d4b03a", "#f4f4f2", "#c8cdd0"]
+    },
+    "bridgeRail": {
+      "height": 1.05,
+      "color": "#b9b4a6"
+    },
+    "trafficLight": true,
+    "stopSign": true,
+    "curveMirror": {
+      "chance": 0.4
+    },
+    "guardrail": {
+      "roads": ["arterial", "street"],
+      "every": 7
+    }
+  }
+}

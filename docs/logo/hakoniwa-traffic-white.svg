@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1161 240" width="1161" height="240" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Hakoniwa Traffic">
+<title>Hakoniwa Traffic</title>
+<path d="M0,0 V100 M62,0 V100 M0,50 H62" transform="translate(46.0,62.0) rotate(-2,31.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M52,69 a26,27 0 1 0 -52,0 a26,27 0 1 0 52,0 M52,42 V100" transform="translate(133.0,57.0) rotate(1,27.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M0,0 V100 M46,42 L2,74 M19,61 L50,100" transform="translate(212.0,62.0) rotate(1,25.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M54,69 a27,27 0 1 0 -54,0 a27,27 0 1 0 54,0" transform="translate(287.0,56.0) rotate(1,27.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M0,42 V100 M0,66 a24,24 0 0 1 48,0 V100" transform="translate(366.0,62.0) rotate(1,25.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M5,44 V100 M5,13 V14" transform="translate(441.0,57.0) rotate(1,5.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M0,42 L18,100 L39,52 L60,100 L78,42" transform="translate(476.0,61.0) rotate(-2,39.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M52,69 a26,27 0 1 0 -52,0 a26,27 0 1 0 52,0 M52,42 V100" transform="translate(579.0,58.0) rotate(0,27.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M0,0 H64 M32,0 V100" transform="translate(673.0,61.0) rotate(-3,32.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M0,42 V100 M0,68 C2,52 18,42 36,48" transform="translate(762.0,55.0) rotate(3,18.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M52,69 a26,27 0 1 0 -52,0 a26,27 0 1 0 52,0 M52,42 V100" transform="translate(823.0,61.0) rotate(-3,27.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M40,8 a22,22 0 0 0 -22,22 V100 M0,42 H36" transform="translate(902.0,54.0) rotate(3,20.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M40,8 a22,22 0 0 0 -22,22 V100 M0,42 H36" transform="translate(967.0,62.0) rotate(0,20.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M5,44 V100 M5,13 V14" transform="translate(1032.0,55.0) rotate(3,5.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M46,50 A27,27 0 1 0 46,88" transform="translate(1067.0,62.0) rotate(2,24.0,60)" stroke="#ffffff" stroke-width="24"/>
+</svg>

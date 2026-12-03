@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1012 240" width="1012" height="240" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Hakoniwa AIME">
+<title>Hakoniwa AIME</title>
+<path d="M0,0 V100 M62,0 V100 M0,50 H62" transform="translate(46.0,62.0) rotate(-2,31.0,60)" stroke="#1f4d52" stroke-width="24"/>
+<path d="M52,69 a26,27 0 1 0 -52,0 a26,27 0 1 0 52,0 M52,42 V100" transform="translate(133.0,57.0) rotate(1,27.0,60)" stroke="#1f4d52" stroke-width="24"/>
+<path d="M0,0 V100 M46,42 L2,74 M19,61 L50,100" transform="translate(212.0,62.0) rotate(1,25.0,60)" stroke="#1f4d52" stroke-width="24"/>
+<path d="M54,69 a27,27 0 1 0 -54,0 a27,27 0 1 0 54,0" transform="translate(287.0,56.0) rotate(1,27.0,60)" stroke="#1f4d52" stroke-width="24"/>
+<path d="M0,42 V100 M0,66 a24,24 0 0 1 48,0 V100" transform="translate(366.0,62.0) rotate(1,25.0,60)" stroke="#1f4d52" stroke-width="24"/>
+<path d="M5,44 V100 M5,13 V14" transform="translate(441.0,57.0) rotate(1,5.0,60)" stroke="#1f4d52" stroke-width="24"/>
+<path d="M0,42 L18,100 L39,52 L60,100 L78,42" transform="translate(476.0,61.0) rotate(-2,39.0,60)" stroke="#1f4d52" stroke-width="24"/>
+<path d="M52,69 a26,27 0 1 0 -52,0 a26,27 0 1 0 52,0 M52,42 V100" transform="translate(579.0,58.0) rotate(0,27.0,60)" stroke="#1f4d52" stroke-width="24"/>
+<path d="M0,100 L35,0 L70,100 M16,62 H54" transform="translate(673.0,63.0) rotate(2,35.0,60)" stroke="#1f4d52" stroke-width="24"/>
+<path d="M5,0 V100" transform="translate(768.0,54.0) rotate(3,5.0,60)" stroke="#1f4d52" stroke-width="24"/>
+<path d="M0,100 V0 L42,60 L84,0 V100" transform="translate(803.0,62.0) rotate(0,42.0,60)" stroke="#1f4d52" stroke-width="24"/>
+<path d="M54,0 H0 V100 H54 M0,50 H44" transform="translate(912.0,56.0) rotate(2,27.0,60)" stroke="#1f4d52" stroke-width="24"/>
+</svg>

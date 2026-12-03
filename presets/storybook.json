@@ -1,0 +1,52 @@
+{
+  "name": "storybook",
+  "label": "絵本ふう",
+  "extends": "japan-city",
+  "description": "日本の市街地を土台に、色を明るくやわらかくした例。形のルールはそのままで、色と光だけを変えている。",
+  "mood": {
+    "skyTop": "#7cc3f2",
+    "skyHorizon": "#fdf3df",
+    "fog": "#fbf1e0",
+    "fogDensity": 0.0007,
+    "sunColor": "#fff0cf",
+    "sunIntensity": 2.9,
+    "ambientSky": "#fff6e8",
+    "ambientGround": "#c9b79a",
+    "ambientIntensity": 1.9,
+    "clouds": 14
+  },
+  "ground": {
+    "lot": "#ead9b8",
+    "grass": "#9fd27a",
+    "wood": "#7fbf6a",
+    "asphalt": "#8e8a96",
+    "sidewalk": "#e3d6c1",
+    "curb": "#f4ecde",
+    "paving": "#d9c3a5",
+    "footpath": "#e6d3b3",
+    "riverbed": "#c9b78f",
+    "base": "#b08d68"
+  },
+  "water": {"color": "#6cc6d8", "opacity": 0.9},
+  "kinds": {
+    "house": {
+      "walls": ["#fbe9c9", "#f7d6c2", "#dcebd6", "#f3e2b8", "#d7e5f0", "#f6cfc0"],
+      "roofs": ["#d26a55", "#5b89b5", "#6fa37a", "#b8643f", "#8a6fb0"]
+    },
+    "townhouse": {"walls": ["#c79a6b", "#b98758", "#d6ab7c", "#a97c52"], "roofs": ["#5b6f8c", "#6b7f6a", "#8c5b55"]},
+    "shop": {"walls": ["#fbeed6", "#f6d9c9", "#d9ead8", "#f8e3ad", "#d3e3f2"], "roofs": ["#c9705c", "#6c93bb", "#79aa82"]},
+    "apartment": {"walls": ["#f6ecd9", "#f1d7c6", "#dfe9da", "#d8e3ee"], "roofs": ["#c8bfb0"]},
+    "office": {"walls": ["#e9e4da", "#d6e2ea", "#ead9c8", "#dfe8dc"], "roofs": ["#bfb8ab"]},
+    "tower": {"walls": ["#9fc6dd", "#b3d2c4", "#c9c0e0"]}
+  },
+  "trees": {
+    "species": {
+      "broadleaf": {"trunk": "#8a6247", "leaves": ["#7fc463", "#93d172", "#6bb55a"], "height": [6, 9.5], "shape": "round"},
+      "zelkova": {"trunk": "#8a6247", "leaves": ["#8fcc66", "#a3d977"], "height": [8, 12], "shape": "vase"},
+      "conifer": {"trunk": "#7a5740", "leaves": ["#4f9a63", "#458f5c"], "height": [7, 12], "shape": "cone"},
+      "sakura": {"trunk": "#6a4a40", "leaves": ["#ffc4d8", "#ffd5e2", "#fbb3cb"], "height": [5.5, 8], "shape": "round"},
+      "shrub": {"trunk": "#7a5740", "leaves": ["#86c768", "#9ad479", "#74b85f"], "height": [1.1, 1.9], "shape": "bush"}
+    },
+    "density": {"wood": 0.024, "grass": 0.009, "cemetery": 0.003, "lot": 0.006, "play": 0.003}
+  }
+}

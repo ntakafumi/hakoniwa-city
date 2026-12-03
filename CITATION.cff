@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use this software in research or teaching, please cite it as below."
+title: "HakoniwaCity: walkable 3D towns from maps, with three.js"
+authors:
+  - family-names: Nakanishi
+    given-names: Takafumi
+version: 0.1.0
+date-released: 2026-11-24
+license: MIT
+repository-code: "https://github.com/ntakafumi/hakoniwa-city"

@@ -1,0 +1,5 @@
+{
+  "format": "hakoniwa-landmarks-v1",
+  "about": "Your own landmarks. Add entries to the list below (docs/LANDMARKS.md explains the numbers). This file starts empty.",
+  "landmarks": []
+}

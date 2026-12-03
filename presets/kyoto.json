@@ -1,0 +1,74 @@
+{
+  "name": "kyoto",
+  "label": "京都の町並み",
+  "extends": "japan-city",
+  "description": "日本の市街地を土台に、石畳・暗い木の外壁・瓦屋根へ寄せた例。上書きしたい値だけを書けばよい。",
+  "mood": {"skyTop": "#6aa9d8", "skyHorizon": "#e6efe9", "fog": "#dfe8e2", "sunColor": "#ffeccb", "sunIntensity": 2.5},
+  "ground": {"lot": "#b3ab99", "paving": "#9d958a", "pavingJoint": "#7e776d", "footpath": "#b4ab9b", "sidewalk": "#aeaaa0"},
+  "roads": {"lane": {"surface": "paving", "edgeLine": false}, "alley": {"surface": "paving"}},
+  "classify": [
+    {"kind": "shrine", "when": {"poi": "worship", "poiSubclass": "shinto", "minArea": 30}},
+    {"kind": "temple", "when": {"poi": "worship", "minArea": 45}},
+    {"kind": "shed", "when": {"maxArea": 20}},
+    {"kind": "tower", "when": {"minHeight": 45}},
+    {"kind": "public", "when": {"poi": "public", "minArea": 250}},
+    {"kind": "office", "when": {"minHeight": 14, "road": ["arterial", "street"], "maxRoadDist": 30}},
+    {"kind": "apartment", "when": {"minHeight": 11}},
+    {"kind": "office", "when": {"road": ["arterial"], "maxRoadDist": 26, "minArea": 220}},
+    {"kind": "apartment", "when": {"minArea": 520}},
+    {"kind": "shop", "when": {"poi": "shop", "maxArea": 300}},
+    {"kind": "shop", "when": {"road": ["arterial", "street", "promenade"], "maxRoadDist": 13, "maxArea": 260}},
+    {"kind": "townhouse", "when": {"maxArea": 240}},
+    {"kind": "apartment", "when": {"minArea": 300}},
+    {"kind": "house"}
+  ],
+  "kinds": {
+    "shop": {
+      "label": "町家の店",
+      "levels": [2, 2],
+      "floor": 2.7,
+      "ground": 2.9,
+      "roof": ["street-gable"],
+      "pitch": 0.42,
+      "eave": 0.5,
+      "pent": true,
+      "parapet": null,
+      "facade": "townhouse",
+      "bay": 2.7,
+      "awning": 0.0,
+      "sign": 0.9,
+      "sideSign": 0.15,
+      "planters": 0.5,
+      "walls": ["#6b5443", "#5a4638", "#7a6350", "#4f4037"],
+      "roofs": ["#484d52", "#3e4347", "#52575b"],
+      "roofTexture": "kawara",
+      "lantern": 0.6,
+      "lanternColors": ["#efe6cf", "#c8402d", "#efe6cf"]
+    },
+    "house": {"walls": ["#e7e0cf", "#d9cfba", "#7a6350", "#6b5443", "#e2dac8"], "roofs": ["#4b5258", "#3f4a55", "#565b52"]},
+    "apartment": {"levels": [3, 5], "walls": ["#d9d2c2", "#c8bca8", "#b9ab95", "#a89780"]},
+    "office": {"levels": [3, 6], "walls": ["#d3cdc0", "#c2b8a6", "#b5ada0", "#a79a88"]},
+    "townhouse": {"lantern": 0.15, "lanternColors": ["#efe6cf"]}
+  },
+  "signs": {
+    "texts": ["京菓子", "お茶", "漬物", "扇子", "呉服", "そば", "甘味", "旅館", "京料理", "抹茶", "竹細工", "和傘", "お香", "湯葉"],
+    "colors": [
+      ["#f3ead7", "#3a2f25"],
+      ["#3b3027", "#f1e9d6"],
+      ["#7b2f2a", "#f6f1e3"],
+      ["#2f4f73", "#f6f1e3"],
+      ["#e9e2cf", "#7b2f2a"]
+    ]
+  },
+  "trees": {"riverside": {"spacing": 8, "band": [2.5, 9], "species": ["sakura", "sakura", "sakura", "willow", "willow", "maple", "shrub"]}},
+  "props": {
+    "lanternLine": {"roads": ["promenade", "alley", "lane"], "spacing": 11, "colors": ["#c8402d", "#efe6cf"]},
+    "utilityPole": {"roads": ["street"], "spacing": 40},
+    "cars": {
+      "roads": ["arterial", "street"],
+      "spacing": {"arterial": 26, "street": 44},
+      "colors": ["#ffffff", "#d9dcdf", "#2d3238", "#274c77", "#bfc5c9", "#1d1d1f"]
+    },
+    "guardrail": {"roads": ["arterial"], "every": 7}
+  }
+}

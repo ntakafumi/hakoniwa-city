@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1138 240" width="1138" height="240" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Hakoniwa People">
+<title>Hakoniwa People</title>
+<path d="M0,0 V100 M62,0 V100 M0,50 H62" transform="translate(46.0,62.0) rotate(-2,31.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M52,69 a26,27 0 1 0 -52,0 a26,27 0 1 0 52,0 M52,42 V100" transform="translate(133.0,57.0) rotate(1,27.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M0,0 V100 M46,42 L2,74 M19,61 L50,100" transform="translate(212.0,62.0) rotate(1,25.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M54,69 a27,27 0 1 0 -54,0 a27,27 0 1 0 54,0" transform="translate(287.0,56.0) rotate(1,27.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M0,42 V100 M0,66 a24,24 0 0 1 48,0 V100" transform="translate(366.0,62.0) rotate(1,25.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M5,44 V100 M5,13 V14" transform="translate(441.0,57.0) rotate(1,5.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M0,42 L18,100 L39,52 L60,100 L78,42" transform="translate(476.0,61.0) rotate(-2,39.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M52,69 a26,27 0 1 0 -52,0 a26,27 0 1 0 52,0 M52,42 V100" transform="translate(579.0,58.0) rotate(0,27.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M0,0 V100 M0,0 H28 a27,27 0 0 1 0,54 H0" transform="translate(673.0,62.0) rotate(-1,28.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M3,68 H58 A29,29 0 1 0 51.2,86.6" transform="translate(754.0,58.0) rotate(0,30.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M54,69 a27,27 0 1 0 -54,0 a27,27 0 1 0 54,0" transform="translate(839.0,62.0) rotate(-1,27.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M0,42 V132 M0,69 a27,27 0 1 0 54,0 a27,27 0 1 0 -54,0" transform="translate(918.0,54.0) rotate(3,27.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M5,0 V100" transform="translate(997.0,61.0) rotate(-2,5.0,60)" stroke="#ffffff" stroke-width="24"/>
+<path d="M3,68 H58 A29,29 0 1 0 51.2,86.6" transform="translate(1032.0,59.0) rotate(-1,30.0,60)" stroke="#ffffff" stroke-width="24"/>
+</svg>

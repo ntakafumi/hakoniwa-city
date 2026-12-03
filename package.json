@@ -1,0 +1,53 @@
+{
+  "name": "hakoniwa-city",
+  "version": "0.1.0",
+  "description": "Build walkable 3D towns from maps in the browser, with three.js",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./presets/*": "./presets/*"
+  },
+  "files": [
+    "src",
+    "presets",
+    "examples",
+    "dist",
+    "docs",
+    "prompts",
+    "LICENSE",
+    "NOTICE.md",
+    "NOTICE.ja.md",
+    "README.ja.md"
+  ],
+  "scripts": {
+    "test": "node tests/smoke.mjs",
+    "demo": "node tools/make-demo.mjs",
+    "build": "node tools/build-single.mjs",
+    "serve": "python3 -m http.server 8000",
+    "check": "node tools/publish-check.mjs",
+    "export-sim": "node tools/export-sim.mjs"
+  },
+  "peerDependencies": {
+    "three": ">=0.170.0"
+  },
+  "keywords": [
+    "three.js",
+    "openstreetmap",
+    "procedural",
+    "city",
+    "game",
+    "hakoniwa",
+    "箱庭"
+  ],
+  "author": "Takafumi Nakanishi",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ntakafumi/hakoniwa-city.git"
+  },
+  "homepage": "https://ntakafumi.github.io/hakoniwa-city/",
+  "bugs": {
+    "url": "https://github.com/ntakafumi/hakoniwa-city/issues"
+  }
+}

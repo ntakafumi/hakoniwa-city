@@ -1,0 +1,720 @@
+// Builds the ground, the water surface and the bridges.
+// Roads and lawns are not 3D slabs; they are drawn with Canvas 2D onto a large texture laid over the terrain.
+// That way junction seams and overlapping surfaces never flicker, and any road network holds together.
+import * as THREE from 'three';
+import { walkPolyline, polylineLength, distToPolyline } from './geo.js';
+import { Batch, FineBatch } from './mesh.js';
+import { rng } from './geo.js';
+import { C } from './surface.js';
+import { lifeTime } from './life.js';
+import { lotRnd, mixHex, lotBlobs, urbanField } from './lot.js';
+import { groundPattern, toTexture, waterTexture, rippleNormal } from './textures.js';
+import { findJunctions } from './junctions.js';
+const addAll = (group, list) => { if (list.length) group.add(...list); };   // adding an empty list of meshes is not an error
+
+function offsetLine(points, d) {
+  return points.map((p, i) => {
+    const a = points[Math.max(0, i - 1)], b = points[Math.min(points.length - 1, i + 1)];
+    const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz) || 1;
+    return [p[0] - dz / len * d, p[1] + dx / len * d];
+  });
+}
+
+// Returns a function that paints the ground of the whole area onto a canvas (called once per tile).
+function groundPainter(scene, preset, surface) {
+  const G = preset.ground, half = scene.size / 2;
+  const patterns = {};
+  const pattern = (ctx, kind, base, tile) => {
+    const key = kind + base;
+    const S = kind === 'paving' ? 128 : 64;                                                  // paving is looked at from close by, so it gets a finer picture
+    if (!patterns[key]) patterns[key] = groundPattern(kind, base, G.pavingJoint, 5, S);
+    const p = ctx.createPattern(patterns[key], 'repeat');
+    p.setTransform(new DOMMatrix([tile / S, 0, 0, tile / S, 0, 0]));
+    return p;
+  };
+  const trace = (ctx, points) => { ctx.beginPath(); points.forEach(([x, z], i) => (i ? ctx.lineTo(x, z) : ctx.moveTo(x, z))); };
+  const stroke = (ctx, points, width, style, dash) => { trace(ctx, points); ctx.lineWidth = width; ctx.strokeStyle = style; ctx.setLineDash(dash || []); ctx.stroke(); };
+  const fillRings = (ctx, rings, style) => {
+    ctx.beginPath();
+    for (const ring of rings) { ring.forEach(([x, z], i) => (i ? ctx.lineTo(x, z) : ctx.moveTo(x, z))); ctx.closePath(); }
+    ctx.fillStyle = style; ctx.fill('evenodd');
+  };
+  // mask image for painting the part under water (the riverbed)
+  const wetCanvas = document.createElement('canvas');
+  wetCanvas.width = wetCanvas.height = surface.wet.n;
+  const wetCtx = wetCanvas.getContext('2d'), image = wetCtx.createImageData(surface.wet.n, surface.wet.n);
+  const bed = parseInt(G.riverbed.slice(1), 16), bedColor = [bed >> 16, (bed >> 8) & 255, bed & 255, 255];
+  for (let i = 0; i < surface.wet.data.length; i++) if (surface.wet.data[i]) image.data.set(bedColor, i * 4);
+  wetCtx.putImageData(image, 0, 0);
+
+  const junctions = findJunctions(scene);
+  // Small parking lots on empty land beside the road (a very common sight between Japanese houses): asphalt or gravel, white bay lines, wheel stops.
+  // They are found once here, and remembered on the surface so that trees are not planted on them.
+  const parkings = [];
+  for (const r of scene.roads) {
+    if (!['lane', 'street'].includes(r.kind) || r.bridge) continue;
+    for (const [x, z, dx, dz, dist] of walkPolyline(r.points, 24, 12)) for (const side of [-1, 1]) {
+      const hsh = Math.abs(Math.round(x * 3.1 + z * 7.7 + side * 5)) % 10; if (hsh > 3) continue;
+      const along = 7.5 + (hsh % 2) * 2.5, deep = 6.2, off = r.width / 2 + (r.sidewalk || 0) + 0.4, nx = -dz * side, nz = dx * side, cx = x + nx * (off + deep / 2), cz = z + nz * (off + deep / 2);
+      let ok = Math.abs(cx) < half - 9 && Math.abs(cz) < half - 9;
+      for (let u = -along / 2 - 3; ok && u <= along / 2 + 3; u += 1.5) for (let v = 0.3; v <= deep + 3.5; v += 1.4) { const px = x + dx * u + nx * (off + v), pz = z + dz * u + nz * (off + v), cls = surface.classAt(px, pz); if (cls !== 0 || surface.railAt(px, pz) || surface.wet.at(px, pz)) { ok = false; break; } }
+      if (ok) { let lo = Infinity, hi = -Infinity;            // only on ground that is close to level: nobody marks out bays on a hillside (a lot used to be draped down a bank)
+        for (let u = -along / 2; u <= along / 2; u += along / 4) for (let v = 0; v <= deep; v += deep / 3) { const h = surface.heightAt(x + dx * u + nx * (off + v), z + dz * u + nz * (off + v)); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+        if (hi - lo > 0.45) ok = false; }
+      if (ok && !parkings.some(q => Math.hypot(q.cx - cx, q.cz - cz) < 16)) parkings.push({ cx, cz, dx, dz, nx, nz, along, deep, x0: x + nx * off, z0: z + nz * off, gravel: hsh === 1 });
+    }
+  }
+  // Fields. Where the map marks farmland, the ground is turned soil in ridges, and scatter.js grows crops on the ridges. Only there: what a piece of land
+  // is used for comes from the map, never from a guess (an earlier version put kitchen gardens on any empty plot, which would have planted cabbages
+  // beside a city station). The ridges run along the longest side of each field.
+  const gardens = [];
+  for (const a of scene.areas) { const ring = a.rings?.[0]; if (a.kind !== 'farm' || !ring || ring.length < 3) continue;
+    let best = 0, dx = 1, dz = 0; for (let i = 0; i < ring.length; i++) { const p = ring[i], q = ring[(i + 1) % ring.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]); if (l > best) { best = l; dx = (q[0] - p[0]) / l; dz = (q[1] - p[1]) / l; } }
+    const nx = -dz, nz = dx, us = ring.map(p => p[0] * dx + p[1] * dz), vs = ring.map(p => p[0] * nx + p[1] * nz);
+    gardens.push({ ring, dx, dz, nx, nz, u0: Math.min(...us), u1: Math.max(...us), v0: Math.min(...vs), v1: Math.max(...vs), seed: Math.abs(Math.round(ring[0][0] * 7 + ring[0][1] * 13)) + gardens.length });
+  }
+  surface.gardens = gardens;
+  surface.parkings = parkings;
+  surface.parkAt = (x, z) => surface.classAt(x, z) === C.FARM || parkings.some(q => { const u = (x - q.cx) * q.dx + (z - q.cz) * q.dz, v = (x - q.cx) * q.nx + (z - q.cz) * q.nz; return Math.abs(u) < q.along / 2 + 0.6 && Math.abs(v) < q.deep / 2 + 0.6; });
+  const order = kind => preset.roads[kind].order;
+  const kinds = [...new Set(scene.roads.map(r => r.kind))].sort((a, b) => order(a) - order(b));
+
+  return function paint(ctx, x0, z0, span, pixels) {
+    const scale = pixels / span;
+    ctx.setTransform(scale, 0, 0, scale, -x0 * scale, -z0 * scale);
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.fillStyle = pattern(ctx, 'lot', G.lot, 6); ctx.fillRect(-half, -half, scene.size, scene.size);
+    // Land the map says nothing about. One flat colour with a few weeds read as desert, and in the real towns people try first most of the ground is
+    // this. It is now rough open ground: broad drifts of low weeds over earth, smaller thick patches, bare worn soil, and fine specks close by.
+    // (lotWeeds() below answers "how weedy is it here" for the same drifts, so the blades that grow near the player stand on the green.)
+    { const weed = mixHex(G.weed || G.grass, '#5d6f38', 0.6), soil = G.soil || mixHex(G.lot, '#6f5f45', 0.5), blot = (cx, cz, rx, ry, turn, hex, alpha) => {
+        const n = parseInt(hex.slice(1), 16), rgb = `${n >> 16},${(n >> 8) & 255},${n & 255}`, g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+        g.addColorStop(0, `rgba(${rgb},${alpha})`); g.addColorStop(0.6, `rgba(${rgb},${alpha * 0.8})`); g.addColorStop(1, `rgba(${rgb},0)`);
+        ctx.save(); ctx.translate(cx, cz); ctx.rotate(turn); ctx.scale(rx, ry); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, 6.2832); ctx.fill(); ctx.restore(); };
+      const each = (cell, pad, fn) => { for (let j = Math.floor((z0 - pad) / cell); j <= Math.floor((z0 + span + pad) / cell); j++) for (let i = Math.floor((x0 - pad) / cell); i <= Math.floor((x0 + span + pad) / cell); i++) fn(i, j); };
+      // (each drift is laid in three rings of the blade-flecked grass picture, thinning outwards, so that close by it is turf and not a green wash)
+      const turf = pattern(ctx, 'grass', weed, 5), earth = pattern(ctx, 'lot', soil, 4);
+      const gravel = pattern(ctx, 'lot', mixHex(G.lot, '#8f8b84', 0.6), 0.9), urban = urbanField(scene);
+      for (const b of lotBlobs(x0 - 20, z0 - 20, span + 40, urban)) { ctx.fillStyle = b.gravel ? gravel : b.soil ? earth : turf;
+        for (const [f, al] of [[1, 0.34], [0.84, 0.45], [0.66, 0.6]]) { ctx.globalAlpha = Math.min(1, b.alpha * al * 1.5); ctx.beginPath(); ctx.ellipse(b.x, b.z, b.r * f, b.r * b.squash * f, b.turn, 0, 6.2832); ctx.fill(); } }
+      ctx.globalAlpha = 1;
+      // A steep bank is never bare for long: nobody builds or parks on it, and it grows over. Unmarked land that slopes hard is scrub and grass
+      // (on a hillside town the slopes between the houses were left as gravel, and the hill read as a quarry).
+      { const cellS = 5, steep = (x, z) => Math.hypot(surface.heightAt(x + 3, z) - surface.heightAt(x - 3, z), surface.heightAt(x, z + 3) - surface.heightAt(x, z - 3)) / 6;
+        ctx.fillStyle = turf;
+        each(cellS, 6, (i, j) => { const x = (i + 0.5) * cellS, z = (j + 0.5) * cellS; if (Math.abs(x) > half || Math.abs(z) > half) return; const sl = steep(x, z); if (sl < 0.16) return; const town = urban(x, z); if (town > 0.8) return;   /* in the middle of a town a slope between roads is paved or walled, not overgrown (the bus bays in front of Hachioji station were striped with turf) */
+          const al = Math.min(1, (sl - 0.16) / 0.14) * (1 - town * 0.8), r = cellS * (0.8 + lotRnd(i, j, 71) * 0.35), ox = (lotRnd(i, j, 72) - 0.5) * 2, oz = (lotRnd(i, j, 73) - 0.5) * 2;
+          for (const [f, k] of [[1, 0.4], [0.75, 0.6], [0.5, 0.85]]) { ctx.globalAlpha = al * k; ctx.beginPath(); ctx.ellipse(x + ox, z + oz, r * f, r * f * (0.7 + lotRnd(i, j, 74) * 0.3), lotRnd(i, j, 75) * 3.14, 0, 6.2832); ctx.fill(); } });
+        ctx.globalAlpha = 1; }
+      if (scale > 9) each(1.5, 1, (i, j) => { for (let k = 0; k < 2; k++) { if (lotRnd(i, j, 40 + k) > 0.55) continue;       // close by only: tufts of darker green and scuffed earth, a hand's breadth across
+        const r = 0.12 + lotRnd(i, j, 44 + k) * 0.3; blot((i + lotRnd(i, j, 48 + k)) * 1.5, (j + lotRnd(i, j, 52 + k)) * 1.5, r, r * 0.7, lotRnd(i, j, 56 + k) * 3.14, k ? soil : mixHex(weed, '#2f4a1f', 0.4), 0.35 + lotRnd(i, j, 60 + k) * 0.3); } }); }
+    const areaStyle = { grass: ['grass', G.grass, 5], wood: ['grass', G.wood, 5], sand: ['lot', G.sand, 6], plaza: ['paving', G.plaza, 2.4], cemetery: ['lot', G.cemetery, 4], play: ['lot', G.play, 6], farm: ['grass', G.farm, 5] };
+    // Railway land is stone, not meadow: along every track the ground is crushed stone and bare earth for some metres to either side, so a
+    // station's yard of many tracks is one grey-brown field. (The drifts of weeds above ran across the tracks at Hachioji in green blotches.)
+    { ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; const rails = scene.roads.filter(r => r.kind === 'rail' && !r.tram && !r.bridge && !r.elevated);
+      for (const [w, hex, alpha] of [[30, '#8a8377', 0.5], [22, '#857d70', 0.8], [14, '#7f776b', 1]]) { ctx.globalAlpha = alpha; for (const r of rails) stroke(ctx, r.points, w, hex); }
+      // Under a viaduct the ground is concrete and worn asphalt, kept clear: no drifts of weeds, no bare earth (it read as waste ground under a station).
+      for (const [w, hex, alpha] of [[15, '#a19e96', 0.55], [12.5, '#9c9990', 1]]) { ctx.globalAlpha = alpha; for (const v of scene.viaducts || []) stroke(ctx, v.points, w, hex); }
+      ctx.restore(); }
+    // (a meadow does not end at a ruled line: its edge is feathered out over the open ground first)
+    for (const a of scene.areas) { if (!['grass', 'wood', 'farm'].includes(a.kind)) continue; const n = parseInt((areaStyle[a.kind][1] || G.grass).slice(1), 16);
+      for (const [w, al] of [[5, 0.22], [2.6, 0.3], [1.1, 0.4]]) { ctx.beginPath(); for (const ring of a.rings) { ring.forEach(([x, z], i) => (i ? ctx.lineTo(x, z) : ctx.moveTo(x, z))); ctx.closePath(); } ctx.lineWidth = w; ctx.setLineDash([]); ctx.strokeStyle = `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${al})`; ctx.stroke(); } }
+    for (const a of scene.areas) { const s = a.finish === 'gravel' ? ['lot', G.gravel || '#c9c3b2', 3] : areaStyle[a.kind]; if (s) fillRings(ctx, a.rings, pattern(ctx, ...s)); }   // (a court of raked gravel is paved ground with another face)
+    // water's edge becomes a grassy bank (roads and the riverbed paint over it later)
+    const bank = pattern(ctx, 'grass', G.grass, 5);
+    for (const w of scene.water) if (w.kind !== 'ocean') for (const ringPts of w.rings) stroke(ctx, [...ringPts, ringPts[0]], 13, bank);   // the sea meets sand or ground directly
+    for (const st of scene.streams) stroke(ctx, st.points, st.width + 7, bank);
+    // revetment: a stone band along the water's edge
+    const stone = pattern(ctx, 'paving', G.revetment || '#b3aea2', 1.3);
+    for (const w of scene.water) for (const ringPts of w.rings) stroke(ctx, [...ringPts, ringPts[0]], 2.6, stone);
+    for (const st of scene.streams) stroke(ctx, st.points, st.width + 1.6, stone);
+    // Lots: lawn around houses, paving around shops and offices, gravel at shrines and temples. Houses also get a path from the door to the road
+    const yard = { house: 'rgba(104,150,78,0.42)', townhouse: 'rgba(120,112,96,0.30)', temple: 'rgba(214,208,192,0.8)', shrine: 'rgba(214,208,192,0.8)' };
+    const paved = pattern(ctx, 'paving', G.sidewalk, 1.6);
+    ctx.lineJoin = 'round';
+    // (round a building the ground is kept: no drift of weeds runs up to the wall or shows through a forecourt)
+    { const bare = pattern(ctx, 'lot', G.lot, 6); for (const b of scene.buildings) if (!b.style?.hide) for (const ring of b.rings) stroke(ctx, [...ring, ring[0]], 9.5, bare); }
+    // Lawns and beds are washes of colour that spread a little past the plot; forecourts of concrete, gravel and tiles are solid. The washes go
+    // down first and the solid ones over them, so that a neighbour's lawn does not tint a tiled forecourt green (it did, in close-built streets).
+    for (const pass of [0, 1]) for (const b of scene.buildings) {
+      const kind = b.style?.kind || b.kind, loop = [...b.rings[0], b.rings[0][0]];
+      if (kind === 'shed' || kind === 'warehouse') continue;
+      // (where houses stand wall to wall there is no room for a lawn: in a close-built quarter most front lawns give way to gravel or concrete)
+      const dense = kind === 'house' && b.seed % 100 < 34 && b.seed % 4 !== 0 && urbanField(scene)(b.rings[0][0][0], b.rings[0][0][1]) > 0.75;
+      { const h = dense ? 40 + b.seed % 30 : b.seed % 100, wash = kind === 'house' ? h < 34 || (h >= 70 && h < 86) : !!yard[kind]; if (wash !== (pass === 0)) continue; }
+      if (kind === 'house') {
+        // No two gardens alike: lawn, bare soil with planting, a concrete forecourt, gravel, or tiles, each a different size and squarer or rounder.
+        const h = dense ? 40 + b.seed % 30 : b.seed % 100, w = 4.2 + (b.seed % 7) * 0.75;
+        ctx.lineJoin = h % 3 ? 'miter' : 'round';
+        if (h < 34) { const al = 0.34 + (h % 5) * 0.07, g = ['104,150,78', '126,158,84', '88,138,74', '142,160,96'][h % 4]; stroke(ctx, loop, w + 3, `rgba(${g},${(al * 0.5).toFixed(2)})`); stroke(ctx, loop, w, `rgba(${g},${al.toFixed(2)})`); }
+        else if (h < 56) stroke(ctx, loop, w, pattern(ctx, 'lot', ['#b9b6ae', '#aeaaa0', '#c2bfb6'][h % 3], 2.2));                 // concrete
+        else if (h < 70) stroke(ctx, loop, w, pattern(ctx, 'lot', ['#9a948a', '#a8a093'][h % 2], 0.9));                             // gravel
+        else if (h < 86) { stroke(ctx, loop, w, ['rgba(122,100,76,0.55)', 'rgba(138,116,88,0.5)'][h % 2]); stroke(ctx, loop, w * 0.45, 'rgba(96,140,72,0.45)'); }   // soil with planting near the wall
+        else stroke(ctx, loop, w, pattern(ctx, 'paving', ['#b7a48f', '#a9a8a2', '#c0b29c'][h % 3], 1.1));                            // tiles
+        ctx.lineJoin = 'round';
+      }
+      else if (yard[kind]) { stroke(ctx, loop, 9, yard[kind].replace(/[\d.]+\)$/, m => (parseFloat(m) * 0.5).toFixed(2) + ')')); stroke(ctx, loop, 5.5, yard[kind]); }
+      else stroke(ctx, loop, 6, paved);
+      const road = b.road != null ? scene.roads[b.road] : null;
+      if (!road || (kind !== 'house' && kind !== 'apartment' && kind !== 'temple' && kind !== 'shrine')) continue;
+      let cx = 0, cz = 0; for (const p of b.rings[0]) { cx += p[0]; cz += p[1]; } cx /= b.rings[0].length; cz /= b.rings[0].length;
+      let best = 30, q = null;
+      for (let i = 1; i < road.points.length; i++) {
+        const [ax, az] = road.points[i - 1], [bx, bz] = road.points[i], dx = bx - ax, dz = bz - az, len2 = dx * dx + dz * dz;
+        const t = len2 ? Math.max(0, Math.min(1, ((cx - ax) * dx + (cz - az) * dz) / len2)) : 0, d = Math.hypot(ax + t * dx - cx, az + t * dz - cz);
+        if (d < best) { best = d; q = [ax + t * dx, az + t * dz]; }
+      }
+      if (q) { stroke(ctx, [[cx, cz], q], 1.5, 'rgba(90,86,78,0.35)'); stroke(ctx, [[cx, cz], q], 1.2, kind === 'house' ? '#cfcabd' : paved); }
+    }
+    for (const q of gardens) {                                                                // fields: turned soil, a ridge every 90 cm with a faint line of green along it
+      const P2 = (u, v) => [q.dx * u + q.nx * v, q.dz * u + q.nz * v];
+      ctx.save(); ctx.beginPath(); q.ring.forEach(([px, pz], k) => (k ? ctx.lineTo(px, pz) : ctx.moveTo(px, pz))); ctx.closePath(); ctx.clip();
+      ctx.fillStyle = '#8a7558'; ctx.fill();
+      ctx.lineCap = 'butt'; ctx.setLineDash([]);
+      for (let v = q.v0 + 0.75; v < q.v1 - 0.3; v += 0.9) { stroke(ctx, [P2(q.u0, v), P2(q.u1, v)], 0.62, '#5f4a38'); stroke(ctx, [P2(q.u0, v - 0.12), P2(q.u1, v - 0.12)], 0.2, 'rgba(120,98,74,0.55)'); stroke(ctx, [P2(q.u0, v + 0.24), P2(q.u1, v + 0.24)], 0.12, 'rgba(40,30,22,0.35)'); stroke(ctx, [P2(q.u0, v), P2(q.u1, v)], 0.22, 'rgba(92,150,76,0.5)', [0.35, 0.3]); }
+      ctx.setLineDash([]); ctx.restore(); ctx.lineCap = 'round';
+    }
+    for (const q of parkings) {                                                               // parking lots
+      const P2 = (u, v) => [q.x0 + q.dx * u + q.nx * v, q.z0 + q.dz * u + q.nz * v], h = q.along / 2;
+      ctx.beginPath(); for (const [u, v] of [[-h, -0.4], [h, -0.4], [h, q.deep], [-h, q.deep]]) { const [px, pz] = P2(u, v); ctx.lineTo(px, pz); } ctx.closePath();
+      ctx.fillStyle = q.gravel ? pattern(ctx, 'lot', '#a39d90', 3) : pattern(ctx, 'asphalt', '#6f7275', 5); ctx.fill();
+      ctx.lineCap = 'butt';
+      if (!q.gravel) for (let u = -h; u <= h + 0.01; u += 2.5) stroke(ctx, [P2(u, 0.5), P2(u, 5.4)], 0.12, G.line);
+      for (let u = -h + 1.25; u < h; u += 2.5) stroke(ctx, [P2(u - 0.75, 5.2), P2(u + 0.75, 5.2)], 0.22, q.gravel ? '#d8d5cb' : '#c9c7bf');   // wheel stops
+      if (q.gravel) for (let u = -h; u <= h + 0.01; u += 2.5) stroke(ctx, [P2(u, 0.6), P2(u, 5.3)], 0.07, 'rgba(240,238,228,0.75)', [0.5, 0.35]);            // rope lines
+      ctx.setLineDash([]); ctx.lineCap = 'round';
+    }
+    // sidewalks (with kerbs)
+    for (const r of scene.roads) if (r.sidewalk) stroke(ctx, r.points, r.width + r.sidewalk * 2 + 0.35, G.curb);
+    for (const r of scene.roads) if (r.sidewalk) stroke(ctx, r.points, r.width + r.sidewalk * 2, pattern(ctx, 'paving', G.sidewalk, 1.6));
+    for (const r of scene.roads) { const w = r.width;
+      if (r.sidewalk >= 2.5) for (const side of [-1, 1]) { ctx.lineCap = 'butt'; stroke(ctx, offsetLine(r.points, side * (w / 2 + r.sidewalk * 0.45)), 0.3, 'rgba(226,196,66,0.85)'); stroke(ctx, offsetLine(r.points, side * (w / 2 + r.sidewalk * 0.45)), 0.3, 'rgba(120,100,20,0.25)', [0.06, 0.24]); }
+    }
+    ctx.lineCap = 'round';
+    // carriageways and paths (lowest rank first)
+    // A tramway off the street runs on its own paved strip of setts (where it runs in the street the asphalt is painted over this)
+    { const setts = pattern(ctx, 'paving', '#8e8c86', 1.1); ctx.lineCap = 'butt'; for (const r of scene.roads) if (r.tram && !r.bridge) { stroke(ctx, r.points, 3.6, 'rgba(70,68,64,0.5)'); stroke(ctx, r.points, 3.1, setts); } }
+    for (const kind of kinds) {
+      const style = preset.roads[kind], list = scene.roads.filter(r => r.kind === kind && !r.tram);
+      const surfaceStyle = style.surface === 'asphalt' ? pattern(ctx, 'asphalt', G.asphalt, 5)
+        : style.surface === 'paving' ? pattern(ctx, 'paving', G.paving, 2.2)
+        : style.surface === 'steps' ? pattern(ctx, 'steps', G.paving, 2.4) : style.surface === 'rail' ? pattern(ctx, 'asphalt', G.ballast || '#8d877c', 2.2) : pattern(ctx, 'lot', G.footpath, 4);
+      if (style.surface === 'rail') for (const r of list) stroke(ctx, r.points, r.width + 1.2, 'rgba(110,104,94,0.55)');   // gravel shoulder
+      if (style.surface === 'asphalt' && !style.sidewalk) for (const r of list) stroke(ctx, r.points, r.width + 0.3, 'rgba(60,60,58,0.35)');
+      for (const r of list) stroke(ctx, r.points, r.width, surfaceStyle);
+      // A path of earth is not one even colour: the edges stay damp and dark, the middle is trodden pale and hard, and there are darker patches
+      // where water stands after rain.
+      if (!['asphalt', 'paving', 'steps', 'rail'].includes(style.surface)) for (const r of list) { ctx.lineCap = 'butt';
+        stroke(ctx, r.points, r.width, 'rgba(72,58,40,0.20)'); stroke(ctx, r.points, r.width * 0.62, 'rgba(236,222,196,0.30)'); stroke(ctx, r.points, r.width * 0.3, 'rgba(250,240,220,0.16)');
+        ctx.lineCap = 'round'; stroke(ctx, r.points, r.width * 0.42, 'rgba(70,56,40,0.09)', [0.01, 4.3, 0.01, 6.9]); stroke(ctx, r.points, r.width * 0.26, 'rgba(60,50,38,0.08)', [0.01, 2.9, 0.01, 8.3]); }   // soft round patches, never bars
+      if (style.edgeLine) {
+        for (const r of list) stroke(ctx, r.points, r.width - 0.7, G.line);
+        for (const r of list) stroke(ctx, r.points, r.width - 1.15, surfaceStyle);
+      }
+      // a green belt along one edge of some narrow streets with no sidewalk (the walking strip on a school route)
+      if (style.edgeLine && !style.sidewalk) { ctx.lineCap = 'butt'; for (const r of list) { const hsh = Math.abs(Math.round(r.points[0][0] * 7 + r.points[0][1] * 13)); if (hsh % 5 > 1) continue; stroke(ctx, offsetLine(r.points, (hsh % 2 ? 1 : -1) * (r.width / 2 - 0.2)), 0.34, 'rgba(84,150,112,0.82)'); } ctx.lineCap = 'round'; }
+    }
+    // centre lines and lane lines
+    ctx.lineCap = 'butt';
+    for (const r of scene.roads) {
+      const style = preset.roads[r.kind];
+      if (style.center === 'dashed') stroke(ctx, r.points, 0.22, G.line, [3, 4]);
+      if (style.center === 'yellow') {
+        stroke(ctx, r.points, 0.28, G.lineYellow);
+        for (const side of [-1, 1]) {
+          stroke(ctx, offsetLine(r.points, side * r.width / 4), 0.2, G.line, [4, 5]);
+          stroke(ctx, offsetLine(r.points, side * (r.width / 2 - 0.35)), 0.2, G.line);
+        }
+      }
+    }
+    ctx.setLineDash([]);
+    // junctions: clear the lines (before the wear and repairs are painted, so the junction does not show as a clean round patch)
+    const asphalt = pattern(ctx, 'asphalt', G.asphalt, 5);
+    for (const node of junctions.list) {
+      const marked = [...node.kinds].filter(k => preset.roads[k].center || preset.roads[k].edgeLine);
+      if (!marked.length || [...node.kinds].every(k => preset.roads[k].surface !== 'asphalt')) continue;
+      ctx.beginPath(); ctx.arc(node.x, node.z, node.carriage / 2 - 0.25, 0, Math.PI * 2); ctx.fillStyle = asphalt; ctx.fill();
+    }
+    // Road surface detail: patches, cracks, manholes, gutters and drain grates, tactile paving on sidewalks
+    scene.roads.forEach((r, roadIndex) => {
+      const style = preset.roads[r.kind];
+      if (style.surface !== 'asphalt' || r.bridge) return;
+      const random = rng(roadIndex * 97 + 13), w = r.width;
+      // Roads are not all the same age: some are freshly laid and dark, some have faded pale, and a road is often resurfaced only part of the way
+      { const age = (roadIndex * 37 + 11) % 10, tone = age < 3 ? 'rgba(18,20,22,0.16)' : age < 6 ? null : age < 9 ? 'rgba(214,208,196,0.10)' : 'rgba(214,208,196,0.18)';
+        ctx.lineCap = 'butt';
+        if (tone) stroke(ctx, r.points, w - 0.5, tone);
+        const all = walkPolyline(r.points, 2); if (all.length > 24 && age % 2) { const i0 = 3 + (roadIndex * 13) % (all.length - 20), n = 8 + (roadIndex * 7) % 14; stroke(ctx, all.slice(i0, i0 + n).map(q => [q[0], q[1]]), w - 0.5, age < 5 ? 'rgba(220,214,200,0.09)' : 'rgba(16,18,20,0.15)'); }
+      }
+      for (const side of [-1, 1]) stroke(ctx, offsetLine(r.points, side * (w / 2 - 0.14)), 0.16, 'rgba(38,38,36,0.30)');                 // gutter
+      // Traffic leaves its mark: tyres polish two pale tracks in each lane, and dust and oil gather dark along the edges where nothing drives
+      { ctx.lineCap = 'butt'; const lanes = w >= 5.2 ? [-w / 4, w / 4] : [0];
+        for (const c of lanes) for (const t of [-0.78, 0.78]) stroke(ctx, offsetLine(r.points, c + t), 0.5, 'rgba(228,222,210,0.05)');
+        for (const side of [-1, 1]) stroke(ctx, offsetLine(r.points, side * (w / 2 - 0.55)), 0.9, 'rgba(28,26,22,0.075)'); }
+      const samples = walkPolyline(r.points, 1);
+      for (let i = 4; i < samples.length - 6; i += 9 + Math.floor(random() * 12)) {
+        const kind = random(), len = 3 + Math.floor(random() * 7), off = (random() - 0.5) * w * 0.6, seg = samples.slice(i, i + len).map(([x, z, dx, dz]) => [x - dz * off, z + dx * off]);
+        if (seg.length < 2) continue;
+        ctx.lineCap = 'butt';
+        if (kind < 0.42) stroke(ctx, seg, Math.min(w * 0.42, 1.2 + random() * 1.6), random() < 0.6 ? 'rgba(20,20,20,0.15)' : 'rgba(255,255,255,0.08)');   // trench repair
+        else if (kind < 0.72) { const jag = seg.map(([x, z], k) => [x + (random() - 0.5) * 0.5, z + (random() - 0.5) * 0.5]); stroke(ctx, jag, 0.12, 'rgba(15,15,15,0.22)'); }   // cracks
+        else {                                                                                                                         // manhole
+          const [x, z] = seg[0];
+          ctx.beginPath(); ctx.arc(x, z, 0.36, 0, Math.PI * 2); ctx.fillStyle = '#5a5751'; ctx.fill(); ctx.lineWidth = 0.07; ctx.strokeStyle = '#3d3b37'; ctx.stroke();
+          ctx.beginPath(); ctx.arc(x, z, 0.2, 0, Math.PI * 2); ctx.lineWidth = 0.05; ctx.strokeStyle = 'rgba(30,30,28,0.6)'; ctx.stroke();
+        }
+      }
+      for (let i = 6; i < samples.length - 2; i += 18) for (const side of [-1, 1]) {                                                   // drain grate
+        const [x, z, dx, dz] = samples[i], o = side * (w / 2 - 0.2);
+        (surface.drains || (surface.drains = [])).push([x - dz * o, z + dx * o]);                                                  /* kept for the export: where rain leaves the road */
+        ctx.save(); ctx.translate(x - dz * o, z + dx * o); ctx.rotate(Math.atan2(dz, dx)); ctx.fillStyle = '#4a4946'; ctx.fillRect(-0.3, -0.18, 0.6, 0.36);
+        ctx.fillStyle = 'rgba(0,0,0,0.5)'; for (let k = -2; k <= 2; k++) ctx.fillRect(k * 0.11 - 0.025, -0.14, 0.05, 0.28); ctx.restore();
+      }
+    });
+    ctx.setLineDash([]); ctx.lineCap = 'round';
+    ctx.lineCap = 'butt';
+    // Pedestrian crossings. Each is first only proposed, then checked: a crossing is painted only where its whole band lies on its own road, clear of every
+    // other junction and of every crossing already painted (two junctions a few metres apart would otherwise paint two crossings across each other).
+    const placed = [], roadLength = new Map();
+    surface.zebraBands = placed;                                                                 // kept for world.pedestrianCrossings (each is the centre line of a crossing, kerb to kerb)
+    const lengthOf = i => { if (!roadLength.has(i)) roadLength.set(i, polylineLength(scene.roads[i].points)); return roadLength.get(i); };
+    const apart = (a, b) => { let best = Infinity; for (let i = 0; i <= 6; i++) for (let j = 0; j <= 6; j++) best = Math.min(best, Math.hypot(a[0] + (a[2] - a[0]) * i / 6 - b[0] - (b[2] - b[0]) * j / 6, a[1] + (a[3] - a[1]) * i / 6 - b[1] - (b[3] - b[1]) * j / 6)); return best; };
+    for (const node of junctions.list) {
+      if (![...node.kinds].some(k => preset.roads[k].zebra)) continue;
+      // At a junction with signals people also cross the road that runs straight through: it has no end here, but an arm each way
+      const arms = [...node.ends], signalled = node.arms >= 3 && (node.kinds.has('arterial') || (node.arms >= 4 && [...node.kinds].every(q => q === 'street' || q === 'arterial')));
+      if (signalled) for (const index of node.through) { const r = scene.roads[index]; let best = Infinity, t = null;
+        for (let i = 1; i < r.points.length; i++) { const [ax, az] = r.points[i - 1], [bx, bz] = r.points[i], len = Math.hypot(bx - ax, bz - az) || 1, u = Math.max(0, Math.min(1, ((node.x - ax) * (bx - ax) + (node.z - az) * (bz - az)) / (len * len))), dd = Math.hypot(ax + (bx - ax) * u - node.x, az + (bz - az) * u - node.z); if (dd < best) { best = dd; t = [(bx - ax) / len, (bz - az) / len]; } }
+        if (t) for (const sgn of [1, -1]) arms.push({ road: index, kind: r.kind, width: r.width, sidewalk: r.sidewalk, dir: [t[0] * sgn, t[1] * sgn], through: true }); }
+      for (const end of arms) {
+        if (end.width < 4.5 || preset.roads[end.kind].surface !== 'asphalt') continue;
+        const d = node.carriage / 2 + 2.4, x = node.x + end.dir[0] * d, z = node.z + end.dir[1] * d, w = end.width / 2 - 0.35;
+        const s2 = d + 2.4, band = [x - end.dir[1] * w, z + end.dir[0] * w, x + end.dir[1] * w, z - end.dir[0] * w];
+        if (!end.through && lengthOf(end.road) < s2 + 2) continue;                                           // the road is too short to hold it
+        if (distToPolyline(x, z, scene.roads[end.road].points) > 0.8) continue;                              // the road bends away before the crossing
+        if (junctions.list.some(o => o !== node && Math.hypot(o.x - x, o.z - z) < o.carriage / 2 + 3.4)) continue;   // it would lie in the next junction
+        // Where two carriageways run side by side (a divided road is mapped as two one-way roads), the crossing goes on across both, kerb to kerb:
+        // it used to stop at the edge of its own half, in the middle of the asphalt.
+        { const car = v => v >= C.LANE && v <= C.ARTERIAL, nx = -end.dir[1], nz = end.dir[0];
+          const reachOut = sg => { let e = w; while (e < w + 18 && car(surface.grid.at(x + nx * sg * (e + 0.5), z + nz * sg * (e + 0.5)))) e += 0.5; return e > w + 1.5 && e < w + 18 ? e - 0.2 : w; };
+          const w1 = reachOut(1), w2 = reachOut(-1); band[0] = x + nx * w1; band[1] = z + nz * w1; band[2] = x - nx * w2; band[3] = z - nz * w2; }
+        if (placed.some(q => apart(q, band) < 4.2)) continue;                                                // it would cross another crossing
+        if (surface.wet.at(x, z) || [-1, 1].some(sg => surface.grid.at(x + sg * end.dir[1] * (w - 0.3), z - sg * end.dir[0] * (w - 0.3)) === C.BUILDING)) continue;
+        placed.push(band);
+        ctx.lineCap = 'butt';
+        // the centre line and lane lines stop at the stop line: they do not run on through the crossing
+        { const st = preset.roads[end.kind], offs = st.center === 'yellow' ? [0, end.width / 4, -end.width / 4] : st.center ? [0] : [];
+          ctx.setLineDash([]); for (const o of offs) stroke(ctx, [[node.x + end.dir[0] * (d - 1.7) - end.dir[1] * o, node.z + end.dir[1] * (d - 1.7) + end.dir[0] * o], [node.x + end.dir[0] * (s2 + 0.2) - end.dir[1] * o, node.z + end.dir[1] * (s2 + 0.2) + end.dir[0] * o]], 0.42, asphalt); }
+        stroke(ctx, [[band[0], band[1]], [band[2], band[3]]], 3.0, G.line, [0.5, 0.5]);
+        stroke(ctx, [[node.x + end.dir[0] * s2 - end.dir[1] * w, node.z + end.dir[1] * s2 + end.dir[0] * w], [node.x + end.dir[0] * s2, node.z + end.dir[1] * s2]], 0.4, G.line);   // stop line
+        // a diamond painted well ahead of the crossing, in the approaching lane (warns drivers that a crossing is coming) — only on a clear run of road
+        const at = s2 + 22, mxc = node.x + end.dir[0] * at, mzc = node.z + end.dir[1] * at;
+        if ((!end.through && lengthOf(end.road) < at + 6) || distToPolyline(mxc, mzc, scene.roads[end.road].points) > 0.8 || junctions.list.some(o => o !== node && Math.hypot(o.x - mxc, o.z - mzc) < o.carriage / 2 + 9)) continue;
+        if (end.width >= 5.5) { const side = [-end.dir[1] * w * 0.5, end.dir[0] * w * 0.5], mx2 = node.x + end.dir[0] * at + side[0], mz2 = node.z + end.dir[1] * at + side[1], lw = Math.min(0.75, w * 0.36);
+          ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(mx2 + end.dir[0] * 2.5, mz2 + end.dir[1] * 2.5); ctx.lineTo(mx2 - end.dir[1] * lw, mz2 + end.dir[0] * lw); ctx.lineTo(mx2 - end.dir[0] * 2.5, mz2 - end.dir[1] * 2.5); ctx.lineTo(mx2 + end.dir[1] * lw, mz2 - end.dir[0] * lw); ctx.closePath(); ctx.lineWidth = 0.15; ctx.strokeStyle = G.line; ctx.stroke(); ctx.setLineDash([0.5, 0.5]); }
+      }
+    }
+    ctx.setLineDash([]); ctx.lineCap = 'round';
+    // No road is painted under a bridge (so no road picture is left on the bank slope when seen from the side). The bridge deck covers this
+    ctx.lineCap = 'butt';
+    // (under a deck over land — a footbridge, a station deck — the ground is plain paved ground, not a grassy river bank)
+    { const underDeck = pattern(ctx, 'lot', mixHex(G.lot, '#8f8b84', 0.6), 0.9);
+      for (const b of surface.bridges) if (b.points.length > 2) stroke(ctx, b.points.slice(1, -1).map(p => [p[0], p[1]]), b.width + 0.3, b.deck ? underDeck : bank); }
+    ctx.lineCap = 'round';
+    // shadow at the foot of buildings (blends the join with the ground)
+    for (const b of scene.buildings) if (!b.style?.hide) for (const ring of b.rings) { const loop = [...ring, ring[0]]; stroke(ctx, loop, 4.4, 'rgba(34,31,27,0.06)'); stroke(ctx, loop, 2.4, 'rgba(34,31,27,0.11)'); stroke(ctx, loop, 1.1, 'rgba(34,31,27,0.17)'); stroke(ctx, loop, 0.4, 'rgba(30,27,24,0.26)'); }   // the ground darkens towards the foot of every wall
+    // under water goes back to the riverbed colour (so no road is painted under a bridge)
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(wetCanvas, -half, -half, scene.size, scene.size);
+  };
+}
+
+// Grain for close views. Fine light and dark is multiplied onto the ground picture (1 pixel = about 10 cm).
+function detailTexture() {
+  const S = 256, c = document.createElement('canvas'); c.width = c.height = S;
+  const ctx = c.getContext('2d'), small = document.createElement('canvas'); small.width = small.height = 32;
+  const sctx = small.getContext('2d'), blot = sctx.createImageData(32, 32), random = rng(77);
+  for (let i = 0; i < blot.data.length; i += 4) { blot.data[i] = blot.data[i + 1] = blot.data[i + 2] = 90 + random() * 75; blot.data[i + 3] = 255; }
+  sctx.putImageData(blot, 0, 0); ctx.imageSmoothingEnabled = true; ctx.drawImage(small, 0, 0, S, S);
+  const image = ctx.getImageData(0, 0, S, S);
+  for (let i = 0; i < image.data.length; i += 4) { const v = random(); image.data[i] = 255 * (v < 0.06 ? 0.15 : v > 0.95 ? 0.95 : 0.38 + v * 0.26); }
+  ctx.putImageData(image, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+  return t;
+}
+// Ground finish: grain, stains (signs of use), drifting cloud shadows, puddles on rainy days
+function addGroundDetail(material, detail, { clouds = 0, puddles = 0, near = null, night = 0 } = {}) {
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, { uDetail: { value: detail }, uLifeTime: lifeTime, uClouds: { value: clouds }, uPuddles: { value: puddles }, uNightDim: { value: night } });
+    if (near) Object.assign(shader.uniforms, { uNearMap: near.map, uNearRect: near.rect, uMidMap: near.midMap, uMidRect: near.midRect });
+    shader.vertexShader = 'varying vec2 vGroundXZ;\nvarying float vGroundUp;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vGroundXZ = position.xz; vGroundUp = normal.y;');
+    shader.fragmentShader = 'uniform sampler2D uDetail;\nuniform float uLifeTime, uClouds, uPuddles, uNightDim;\nvarying vec2 vGroundXZ;\nvarying float vGroundUp;\nfloat groundPuddle = 0.0;\n' + (near ? 'uniform sampler2D uNearMap, uMidMap;\nuniform vec4 uNearRect, uMidRect;\n' : '') + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      ${near ? `{ vec2 muv = (vGroundXZ - uMidRect.xy) / uMidRect.z;                         // a little further out, medium detail
+        float mk = uMidRect.w * smoothstep(0.0, 0.1, min(min(muv.x, 1.0 - muv.x), min(muv.y, 1.0 - muv.y)));
+        if (mk > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(uMidMap, muv).rgb, mk);
+        vec2 nuv = (vGroundXZ - uNearRect.xy) / uNearRect.z;                      // underfoot, switch to the finely repainted picture (fading back to the base picture at its edges)
+        float nk = uNearRect.w * smoothstep(0.0, 0.1, min(min(nuv.x, 1.0 - nuv.x), min(nuv.y, 1.0 - nuv.y)));
+        if (nk > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(uNearMap, nuv).rgb, nk); }` : ''}
+      // By night colour drains out of the ground: a lawn is a dark patch, not a green one (grass kept its daytime green under the moonlight
+      // and, being paler than asphalt, seemed to glow from above).
+      if (uNightDim > 0.0) { float nl = dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(nl) * vec3(0.86, 0.94, 1.08), 0.62 * uNightDim) * mix(1.0, 0.42 + 0.58 * (1.0 - smoothstep(0.12, 0.55, nl)), uNightDim); }
+      diffuseColor.rgb *= 0.80 + 0.40 * texture2D(uDetail, vGroundXZ * 0.61).r + 0.15 * (texture2D(uDetail, vGroundXZ * 0.047 + 0.31).g - 0.5) + 0.10 * (texture2D(uDetail, vGroundXZ * 0.23 + 0.57).g - 0.5);
+      float stain = smoothstep(0.52, 0.66, texture2D(uDetail, vGroundXZ * 0.021 + 0.7).g) * smoothstep(0.40, 0.62, texture2D(uDetail, vGroundXZ * 0.093 + 0.2).g);
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(0.74, 0.71, 0.66), stain);
+      vec2 drift = vec2(uLifeTime * 1.6, uLifeTime * 0.7);
+      float cloud = texture2D(uDetail, (vGroundXZ + drift) * 0.0016).g * 0.65 + texture2D(uDetail, (vGroundXZ + drift * 1.3) * 0.0043 + 0.4).g * 0.35;
+      diffuseColor.rgb *= 1.0 - uClouds * smoothstep(0.525, 0.6, cloud);
+      groundPuddle = uPuddles * smoothstep(0.55, 0.60, texture2D(uDetail, vGroundXZ * 0.031 + 0.13).g * 0.7 + texture2D(uDetail, vGroundXZ * 0.11).g * 0.3) * smoothstep(0.992, 0.999, vGroundUp);
+      diffuseColor.rgb *= 1.0 - 0.45 * groundPuddle;`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.03, groundPuddle);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor = mix(metalnessFactor, 0.25, groundPuddle);');
+  };
+  material.customProgramCacheKey = () => 'ground-detail-5' + (near ? '-near' : '');
+  material.userData.detail = detail;
+  return material;
+}
+
+export function buildGround(scene, preset, surface, options = {}) {
+  let { tiles, tilePixels = 2048 } = options;
+  const group = new THREE.Group(); group.name = 'Ground';
+  const { n, step, heights } = surface.terrain, half = scene.size / 2, G = preset.ground;
+  tiles = tiles || Math.max(1, Math.min(4, Math.ceil(scene.size / 240)));
+  const paint = groundPainter(scene, preset, surface);
+  const cells = n - 1, detail = detailTexture();
+  // Fine pictures for close range. The base picture is about 10 cm per pixel, so white lines and paving blur when seen up close.
+  // The area around the player is repainted by the same painter at a finer scale and swapped in by the ground shader; it is repainted when the player moves away.
+  const makeLevel = span => { const canvas = document.createElement('canvas'); canvas.width = canvas.height = options.nearPixels || 2048; const texture = toTexture(canvas, { repeat: false }); return { span, canvas, ctx: canvas.getContext('2d'), texture, rect: new THREE.Vector4(0, 0, span, 0), at: null }; };
+  const levels = [makeLevel(36), makeLevel(130)];                       // underfoot (under 2 cm per pixel) and beyond (about 6 cm)
+  const near = { map: { value: levels[0].texture }, rect: { value: levels[0].rect }, midMap: { value: levels[1].texture }, midRect: { value: levels[1].rect } };
+  group.userData.levels = levels;
+  group.userData.update = focus => {
+    if (!focus || options.near === false) return;
+    for (const level of levels) {
+      if (level.at && Math.abs(focus.x - level.at[0]) < level.span * 0.2 && Math.abs(focus.z - level.at[1]) < level.span * 0.2) continue;
+      const x0 = Math.round(focus.x) - level.span / 2, z0 = Math.round(focus.z) - level.span / 2;
+      level.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      paint(level.ctx, x0, z0, level.span, level.canvas.width);
+      level.texture.needsUpdate = true; level.rect.set(x0, z0, level.span, 1); level.at = [focus.x, focus.z];
+      break;                                                            // repaint at most one picture per frame
+    }
+  };
+  for (let ty = 0; ty < tiles; ty++) for (let tx = 0; tx < tiles; tx++) {
+    const c0 = Math.round(tx * cells / tiles), c1 = Math.round((tx + 1) * cells / tiles), r0 = Math.round(ty * cells / tiles), r1 = Math.round((ty + 1) * cells / tiles);
+    const x0 = c0 * step - half, z0 = r0 * step - half, spanX = (c1 - c0) * step, spanZ = (r1 - r0) * step, span = Math.max(spanX, spanZ);
+    const canvas = document.createElement('canvas'); canvas.width = canvas.height = tilePixels;
+    paint(canvas.getContext('2d'), x0, z0, span, tilePixels);
+    const texture = toTexture(canvas, { repeat: false });
+    const w = c1 - c0 + 1, h = r1 - r0 + 1, pos = new Float32Array(w * h * 3), uv = new Float32Array(w * h * 2), index = [];
+    for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+      const i = r * w + c, gi = (r0 + r) * n + c0 + c;
+      pos[i * 3] = x0 + c * step; pos[i * 3 + 1] = heights[gi]; pos[i * 3 + 2] = z0 + r * step;
+      uv[i * 2] = c * step / span; uv[i * 2 + 1] = r * step / span;
+      if (c + 1 < w && r + 1 < h) index.push(i, i + w, i + 1, i + 1, i + w, i + w + 1);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(index);
+    g.computeVertexNormals();
+    const mesh = new THREE.Mesh(g, addGroundDetail(new THREE.MeshStandardMaterial({ map: texture, roughness: preset.mood.wet ? 0.32 : 0.95, metalness: preset.mood.wet ? 0.12 : 0 }), detail, { clouds: preset.mood.night || preset.mood.precipitation ? 0 : preset.conditions?.weather === 'cloudy' ? 0.1 : 0.22, puddles: preset.mood.wet ? 1 : 0 , near, night: preset.mood.night ? 1 : 0 }));
+    mesh.name = `Terrain ${tx}-${ty}`; mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  // sides of the diorama (the base)
+  const batch = new Batch(), floor = heights.reduce((m, v) => (v < m ? v : m), Infinity) - 6;   // (not Math.min(...heights): a large town has more heights than a call can take arguments)
+  const edge = (i0, di) => { for (let k = 0; k < n - 1; k++) {
+    const a = i0 + k * di, b = a + di, ax = (a % n) * step - half, az = Math.floor(a / n) * step - half, bx = (b % n) * step - half, bz = Math.floor(b / n) * step - half;
+    batch.quad('base', [ax, floor, az], [bx, floor, bz], [bx, heights[b], bz], [ax, heights[a], az]);
+  } };
+  edge(0, 1); edge(n * (n - 1), 1); edge(0, n); edge(n - 1, n);
+  addAll(group, batch.meshes(() => new THREE.MeshStandardMaterial({ color: G.base, roughness: 1, side: THREE.DoubleSide }), { castShadow: false }));
+  return group;
+}
+
+export function buildWater(scene, preset, surface) {
+  const { n, step, sheet, wetV } = surface.terrain, half = scene.size / 2, pos = [], uv = [], flow = [];
+  // Flow direction: water flows the way its surface (a smoothed sheet from the elevations) falls. A pond or moat that is nearly level does not flow.
+  const fx = new Float32Array(n * n), fz = new Float32Array(n * n), ok = k => !Number.isNaN(sheet[k]);
+  let gx = 0, gz = 0, count = 0;
+  for (let r = 1; r < n - 1; r++) for (let c = 1; c < n - 1; c++) {
+    const i = r * n + c;
+    if (!ok(i)) continue;
+    const dx = ok(i - 1) && ok(i + 1) ? (sheet[i + 1] - sheet[i - 1]) / (2 * step) : 0, dz = ok(i - n) && ok(i + n) ? (sheet[i + n] - sheet[i - n]) / (2 * step) : 0;
+    fx[i] = -dx; fz[i] = -dz; gx -= dx; gz -= dz; count++;
+  }
+  for (let pass = 0; pass < 6; pass++) {                                 // smooth the flow (so bumps in the bank do not disturb the direction)
+    const px = fx.slice(), pz = fz.slice();
+    for (let r = 1; r < n - 1; r++) for (let c = 1; c < n - 1; c++) { const i = r * n + c; if (!ok(i)) continue; let sx = px[i] * 2, sz = pz[i] * 2, w = 2; for (const k of [i - 1, i + 1, i - n, i + n]) if (ok(k)) { sx += px[k]; sz += pz[k]; w++; } fx[i] = sx / w; fz[i] = sz / w; }
+  }
+  const overall = count ? Math.hypot(gx, gz) / count : 0;                // overall slope
+  for (let i = 0; i < n * n; i++) {
+    if (!ok(i)) continue;
+    let x = fx[i], z = fz[i], slope = Math.hypot(x, z);
+    if (slope < 0.0015 && overall > 0.0006) { x = gx / count; z = gz / count; slope = overall; }        // where the slope is slight, follow the river's overall direction
+    const speed = slope < 0.0006 ? 0 : Math.min(1, 0.35 + Math.sqrt(slope) * 2.2);
+    fx[i] = slope ? x / slope * speed : 0; fz[i] = slope ? z / slope * speed : 0;
+  }
+  const flowAt = (x, z) => { const c = Math.max(0, Math.min(n - 1, Math.round((x + half) / step))), r = Math.max(0, Math.min(n - 1, Math.round((z + half) / step))), i = r * n + c; return [fx[i], fz[i], ok(i) && wetV[i] ? sheet[i] : NaN]; };
+  for (let r = 0; r < n - 1; r++) for (let c = 0; c < n - 1; c++) {
+    const i = r * n + c, ids = [i, i + n, i + 1, i + 1, i + n, i + n + 1];
+    if (!(wetV[i] || wetV[i + 1] || wetV[i + n] || wetV[i + n + 1])) continue;
+    if (ids.some(k => Number.isNaN(sheet[k]))) continue;
+    for (const k of ids) { const x = (k % n) * step - half, z = Math.floor(k / n) * step - half; pos.push(x, sheet[k], z); uv.push(x / 9, z / 9); flow.push(fx[k], fz[k]); }
+  }
+  if (!pos.length) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('aFlow', new THREE.Float32BufferAttribute(flow, 2));
+  g.computeVertexNormals();
+  const map = waterTexture(scene.water.some(w => w.kind === 'ocean') ? (preset.water.seaColor || '#4f8dab') : preset.water.color);   // the sea is bluer than a river, but not ink: seen from the air it is a soft grey-blue
+  const ripple = rippleNormal(); ripple.repeat.set(2.3, 2.3);
+  const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map, normalMap: ripple, normalScale: new THREE.Vector2(0.55, 0.55), transparent: true, opacity: Math.min(1, preset.water.opacity + 0.06), roughness: 0.07, metalness: 0.1, envMapIntensity: 1.6, depthWrite: false }));
+  if (preset.mood?.night) mesh.material.color.set('#3b4963');      // by night water is dark, with only the lights and the sky in it (it kept its daytime turquoise)
+  mesh.name = 'Water'; mesh.receiveShadow = true; mesh.renderOrder = 1;
+  mesh.userData.flow = map; mesh.userData.ripple = ripple;
+  let sumY = 0; for (let i = 1; i < pos.length; i += 3) sumY += pos[i];
+  mesh.userData.level = sumY / (pos.length / 3);
+  // reflection (each frame play.js hands in the picture from a camera mirrored in the water surface)
+  // The water is shown only where the map has water. The ground is a 2 m mesh, so beside a narrow canal it dips below the water level for a metre or two
+  // past the real bank, and a plain flat sheet would flood that strip (and the feet of the houses along it). A mask made from the water cells cuts it off there.
+  const wetGrid = surface.wet, wn = wetGrid.n, wide = new Uint8Array(wn * wn), soft = new Uint8Array(wn * wn);
+  wide.set(wetGrid.data.map(v => (v ? 1 : 0)));
+  for (let r = 0; r < wn; r++) for (let c = 0; c < wn; c++) { let sum = 0, count = 0; for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const rr = Math.min(wn - 1, Math.max(0, r + dr)), cc = Math.min(wn - 1, Math.max(0, c + dc)); sum += wide[rr * wn + cc]; count++; } soft[r * wn + c] = Math.round(255 * sum / count); }
+  const wetMask = new THREE.DataTexture(soft, wn, wn, THREE.RedFormat); wetMask.magFilter = wetMask.minFilter = THREE.LinearFilter; wetMask.needsUpdate = true;
+  const reflection = mesh.userData.reflection = { uRefl: { value: null }, uReflMatrix: { value: new THREE.Matrix4() }, uReflStrength: { value: 0 }, uWetMask: { value: wetMask }, uWetSize: { value: wetGrid.size } };
+  mesh.material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, reflection, { uLifeTime: lifeTime });
+    shader.vertexShader = 'uniform mat4 uReflMatrix;\nattribute vec2 aFlow;\nvarying vec4 vReflCoord;\nvarying vec2 vFlow;\nvarying vec2 vWetUv;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vReflCoord = uReflMatrix * modelMatrix * vec4(transformed, 1.0); vFlow = aFlow; vWetUv = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    // Flow: the water pattern is carried along the flow. Two phases are cross-faded so the pattern is handed on before it stretches too far
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+      float flowT = uLifeTime * 0.3, flowA = fract(flowT), flowB = fract(flowT + 0.5);
+      vec2 flowStep = vFlow * 0.62;
+      vec4 flowColor = mix(texture2D(map, vMapUv - flowStep * flowA), texture2D(map, vMapUv - flowStep * flowB + 0.37), abs(1.0 - 2.0 * flowA));
+      float streak = smoothstep(0.62, 0.9, flowColor.g) * length(vFlow);                   // fast water shows white streaks
+      diffuseColor *= flowColor; diffuseColor.rgb += streak * 0.10;
+      float wetK = texture2D(uWetMask, vWetUv / uWetSize + 0.5).r; if (wetK < 0.3) discard; diffuseColor.a *= smoothstep(0.3, 0.55, wetK);`);
+    shader.fragmentShader = 'uniform sampler2D uRefl, uWetMask;\nuniform float uReflStrength, uLifeTime, uWetSize;\nvarying vec4 vReflCoord;\nvarying vec2 vFlow;\nvarying vec2 vWetUv;\n' + shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      if (uReflStrength > 0.0) {
+        vec2 ruv = vReflCoord.xy / vReflCoord.w + normal.xy * 0.035;
+        vec3 mirrored = texture2D(uRefl, clamp(ruv, 0.002, 0.998)).rgb;
+        float fres = pow(1.0 - max(dot(normalize(vViewPosition), normal), 0.0), 2.0);
+        float k = uReflStrength * (0.22 + 0.78 * fres);
+        totalEmissiveRadiance += mirrored * k * 0.85;
+        diffuseColor.rgb *= 1.0 - 0.6 * k;
+      }`);
+  };
+  mesh.material.customProgramCacheKey = () => 'water-mirror-flow';
+  // Foam and leaves drifting on the surface, so the direction and speed of the flow can be seen
+  const flecks = 360, fp = new Float32Array(flecks * 3), age = new Float32Array(flecks), wetList = [];
+  for (let i = 0; i < n * n; i++) if (wetV[i] && ok(i) && (fx[i] || fz[i])) wetList.push(i);
+  if (wetList.length) {
+    const place = k => { const i = wetList[Math.floor(Math.random() * wetList.length)]; fp[k * 3] = (i % n) * step - half + (Math.random() - 0.5) * step; fp[k * 3 + 1] = sheet[i] + 0.04; fp[k * 3 + 2] = Math.floor(i / n) * step - half + (Math.random() - 0.5) * step; age[k] = 4 + Math.random() * 10; };
+    for (let k = 0; k < flecks; k++) place(k);
+    const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.BufferAttribute(fp, 3));
+    const dot = document.createElement('canvas'); dot.width = dot.height = 16; const dctx = dot.getContext('2d'), dg = dctx.createRadialGradient(8, 8, 0, 8, 8, 8); dg.addColorStop(0, 'rgba(255,255,255,1)'); dg.addColorStop(1, 'rgba(255,255,255,0)'); dctx.fillStyle = dg; dctx.fillRect(0, 0, 16, 16);
+    const points = new THREE.Points(fg, new THREE.PointsMaterial({ map: new THREE.CanvasTexture(dot), color: '#f4fbff', size: 0.34, transparent: true, opacity: 0.6, depthWrite: false }));
+    points.name = 'Water flecks'; points.frustumCulled = false; mesh.add(points);
+    mesh.userData.update = dt => {
+      for (let k = 0; k < flecks; k++) {
+        const [vx, vz, level] = flowAt(fp[k * 3], fp[k * 3 + 2]);
+        if (Number.isNaN(level) || (age[k] -= dt) <= 0) { place(k); continue; }
+        fp[k * 3] += vx * 1.9 * dt; fp[k * 3 + 2] += vz * 1.9 * dt; fp[k * 3 + 1] = level + 0.04;
+      }
+      fg.attributes.position.needsUpdate = true;
+    };
+  }
+  mesh.userData.flowAt = flowAt;
+  return mesh;
+}
+
+// Kerbs. A low row of stones between sidewalk and carriageway on roads that have sidewalks (the ground is one surface, so this alone is 3D to show the step).
+export function buildKerbs(scene, preset, surface) {
+  const batch = new Batch(), junctions = findJunctions(scene), half = scene.size / 2 - 1, SIDEWALK = 12;
+  for (const road of scene.roads) {
+    if (!road.sidewalk || road.bridge) continue;
+    const samples = walkPolyline(road.points, 2.5);
+    for (const side of [-1, 1]) for (let i = 1; i < samples.length; i++) {
+      const [ax, az, adx, adz] = samples[i - 1], [bx, bz, bdx, bdz] = samples[i], o = side * (road.width / 2 + 0.09);
+      const pa = [ax - adz * o, az + adx * o], pb = [bx - bdz * o, bz + bdx * o], mx = (pa[0] + pb[0]) / 2, mz = (pa[1] + pb[1]) / 2, len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
+      const ox = -((adz + bdz) / 2) * side * 0.5, oz = ((adx + bdx) / 2) * side * 0.5;
+      if (len < 0.5 || Math.abs(mx) > half || Math.abs(mz) > half || surface.grid.at(mx + ox, mz + oz) !== SIDEWALK || surface.deck.at(mx, mz) || junctions.near(mx, mz, 1.2)) continue;
+      // A kerb stone follows the slope of the road. (It used to be a level box at the average height, so on a hill each stone stuck out at one end and sank at the other.)
+      const dx = (pb[0] - pa[0]) / len, dz = (pb[1] - pa[1]) / len, px = -dz * 0.09, pz = dx * 0.09, e = 0.02;
+      const A = [pa[0] - dx * e, pa[1] - dz * e], B = [pb[0] + dx * e, pb[1] + dz * e], ya = surface.heightAt(A[0], A[1]), yb = surface.heightAt(B[0], B[1]);
+      const corner = (q, y, sy, sz) => [q[0] + px * sz, y + 0.045 + 0.075 * sy, q[1] + pz * sz], uv = [0, 1, 1, 0];
+      batch.quad('kerb', corner(A, ya, -1, 1), corner(B, yb, -1, 1), corner(B, yb, 1, 1), corner(A, ya, 1, 1), uv);
+      batch.quad('kerb', corner(B, yb, -1, -1), corner(A, ya, -1, -1), corner(A, ya, 1, -1), corner(B, yb, 1, -1), uv);
+      batch.quad('kerb', corner(A, ya, 1, 1), corner(B, yb, 1, 1), corner(B, yb, 1, -1), corner(A, ya, 1, -1), uv);
+    }
+  }
+  const group = new THREE.Group(); group.name = 'Kerbs';
+  addAll(group, batch.meshes(() => new THREE.MeshStandardMaterial({ color: preset.ground.curb || '#b9b6ad', roughness: 0.9 }), { castShadow: false }));
+  return group;
+}
+
+export function buildBridges(scene, preset, surface) {
+  const batch = new Batch(), fine = new FineBatch(batch), G = preset.ground, rail = preset.props.bridgeRail;
+  const tiles = { asphalt: 5, paving: 2.2, sidewalk: 1.6 };
+  const railKey = `c|${rail.color}`, railDark = `c|${new THREE.Color(rail.color).multiplyScalar(0.78).getHexString().replace(/^/, '#')}`;
+  /* how far the roof of the building at this spot stands above a deck at height y (0 or less: no building here, or the deck passes over its roof) */
+  const roofOver = (x, z, y) => { if (surface.classAt(x, z) !== 30) return 0; for (const b of scene.buildings) { const r = b.rings?.[0]; if (!r) continue; let inside = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > z) !== (r[j][1] > z) && x < (r[j][0] - r[i][0]) * (z - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) inside = !inside; if (inside) return surface.heightAt(x, z) + (b.height || 3) - y; } return 0; };
+  const allDecks = surface.bridges.filter(b => b.deck), deckOthers = me => allDecks.filter(o => o !== me && o.points.some(p => me.points.some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < 30)));
+  for (const bridge of surface.bridges) {
+    if (bridge.landmark) continue;                                       // a landmark builds this one
+    if (bridge.points.length < 2 || Math.hypot(bridge.points.at(-1)[0] - bridge.points[0][0], bridge.points.at(-1)[1] - bridge.points[0][1]) < 1.5) continue;   // very short scraps do not become bridges
+    const road = scene.roads[bridge.road], style = preset.roads[bridge.kind], w = bridge.width / 2;
+    const surfaceKey = style.surface === 'asphalt' ? 'asphalt' : 'paving', thick = bridge.width > 6 ? 0.9 : 0.4, top = 0.04;
+    // The deck runs 2 m past each end and dips slightly under the ground (no step or gap where it meets the road)
+    const real = bridge.points, pts = [...real];
+    const leads = [false, false];
+    for (const [end, next, atStart] of [[real[0], real[1], true], [real.at(-1), real.at(-2), false]]) {
+      if (bridge.deck && bridge.join[atStart ? 0 : 1]) {                  // where a deck runs on into another piece of deck, its floor carries on level a little way under the other: no wedge of daylight at an angled join
+        const len = Math.hypot(end[0] - next[0], end[1] - next[1]) || 1, lead = [end[0] + (end[0] - next[0]) / len * 0.9, end[1] + (end[1] - next[1]) / len * 0.9, end[2] - 0.012];
+        if (atStart) pts.unshift(lead); else pts.push(lead); leads[atStart ? 0 : 1] = true; continue; }
+      const len = Math.hypot(end[0] - next[0], end[1] - next[1]) || 1, x = end[0] + (end[0] - next[0]) / len * 1.2, z = end[1] + (end[1] - next[1]) / len * 1.2;
+      const lead = [x, z, surface.heightAt(x, z) - top - 0.14];
+      if (atStart) pts.unshift(lead); else pts.push(lead); leads[atStart ? 0 : 1] = true;
+    }
+    let along = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, az, ay] = pts[i - 1], [bx, bz, by] = pts[i], len = Math.hypot(bx - ax, bz - az);
+      if (!len) continue;
+      // Where a deck goes into a building (the passage through a station building, a shop floor at deck level) there is a way in: a framed opening with
+      // dark glass doors standing open, set just outside the wall. The floor carries on inside and can be walked.
+      if (bridge.deck && !((i === 1 && leads[0]) || (i === pts.length - 1 && leads[1]))) { const inA = roofOver(ax, az, ay) > 0.5, inB = roofOver(bx, bz, by) > 0.5;
+        if (inA !== inB) { let lo = 0, hi = 1; for (let k = 0; k < 6; k++) { const m = (lo + hi) / 2; if ((roofOver(ax + (bx - ax) * m, az + (bz - az) * m, ay + (by - ay) * m) > 0.5) === inA) lo = m; else hi = m; }
+          const out = inA ? 1 : -1, t = Math.max(0, Math.min(1, lo + out * 0.35 / len)), x = ax + (bx - ax) * t, z = az + (bz - az) * t, y = ay + (by - ay) * t + top, ux = (bx - ax) / len, uz = (bz - az) / len, H = 2.7, room = roofOver(inA ? ax : bx, inA ? az : bz, inA ? ay : by);
+          if (room > H + 0.9) {
+          for (const sd of [-1, 1]) batch.box('c|#565b60', x - uz * sd * (w + 0.02), y + H / 2, z + ux * sd * (w + 0.02), ux, uz, 0.09, H / 2, 0.09);
+          batch.box('c|#565b60', x, y + H + 0.11, z, ux, uz, 0.12, 0.13, w + 0.14); batch.box('c|#e9e6dc', x, y + H + 0.5, z, ux, uz, 0.05, 0.26, w * 0.7);                                   /* the lintel, and a pale name board over it (no lettering) */
+          batch.box('c|#14181b', x - ux * out * 0.5, y + H / 2, z - uz * out * 0.5, ux, uz, 0.03, H / 2, w);
+          { // on that dark, the passage running on inside, painted as it would be seen from the door: floor, ceiling with its lights, the far end
+            const qx = x - ux * out * 0.46, qz = z - uz * out * 0.46, F = (u, v) => [qx - uz * u * w, y + v, qz + ux * u * w], quad = (key, a, b, c, d) => batch.quad(key, F(...a), F(...b), F(...c), F(...d));
+            quad('c|#4a4844', [-1, 0], [1, 0], [0.32, 1.25], [-0.32, 1.25]); quad('c|#2a2e32', [-1, H], [-0.32, 1.95], [0.32, 1.95], [1, H]);
+            quad('c|#23272b', [-1, 0], [-0.32, 1.25], [-0.32, 1.95], [-1, H]); quad('c|#23272b', [1, 0], [1, H], [0.32, 1.95], [0.32, 1.25]); quad('c|#0f1214', [-0.32, 1.25], [0.32, 1.25], [0.32, 1.95], [-0.32, 1.95]);
+            for (const [v0, v1, u] of [[H - 0.16, H - 0.3, 0.8], [2.36, 2.28, 0.6], [2.12, 2.07, 0.45]]) quad('c|#e8dfc2', [-u * 0.5, v0], [u * 0.5, v0], [u * 0.44, v1], [-u * 0.44, v1]);
+            quad('c|#6d6a63', [-0.9, 0.01], [0.9, 0.01], [0.84, 0.1], [-0.84, 0.1]); }                                                                        /* the dark of the inside, half a metre in */
+          for (const sd of [-1, 1]) batch.box('c|#2b3238', x - ux * out * 0.02 - uz * sd * (w - 0.2), y + (H - 0.3) / 2, z - uz * out * 0.02 + ux * sd * (w - 0.2), ux, uz, 0.02, (H - 0.3) / 2, Math.min(0.16, w * 0.14));   /* glass doors folded back to each side */
+          (surface.deckPortals || (surface.deckPortals = [])).push({ x, z, y: y - top, deck: surface.bridges.indexOf(bridge), facing: [ux * out, uz * out] }); } } }
+      if (bridge.deck && roofOver((ax + bx) / 2, (az + bz) / 2, (ay + by) / 2) > 0.5) { along += len; continue; }   /* a deck that runs on through a building (the passage through a station) is inside it: nothing to draw, still a way through */
+      const dx = (bx - ax) / len, dz = (bz - az) / len, px = -dz, pz = dx, lead = (i === 1 && leads[0]) || (i === pts.length - 1 && leads[1]);
+      const P = (x, z, y, s, lift = 0) => [x + px * s, y + lift, z + pz * s];
+      const uv = (tile, s0, s1) => [along / tile, s0 / tile, (along + len) / tile, s1 / tile];
+      batch.quad(surfaceKey, P(ax, az, ay, -w, top), P(bx, bz, by, -w, top), P(bx, bz, by, w, top), P(ax, az, ay, w, top), uv(tiles[surfaceKey], -w, w));
+      if (style.center) batch.quad(style.center === 'yellow' ? 'line' : 'white', P(ax, az, ay, -0.13, top + 0.012), P(bx, bz, by, -0.13, top + 0.012), P(bx, bz, by, 0.13, top + 0.012), P(ax, az, ay, 0.13, top + 0.012));
+      if (style.edgeLine && !road.sidewalk) for (const side of [-1, 1]) { const s0 = side * (w - 0.5), s1 = side * (w - 0.3); batch.quad('white', P(ax, az, ay, s0, top + 0.012), P(bx, bz, by, s0, top + 0.012), P(bx, bz, by, s1, top + 0.012), P(ax, az, ay, s1, top + 0.012)); }
+      along += len;
+      if (lead) continue;                                                // the extended part is deck surface only
+      if (road.sidewalk) for (const side of [-1, 1]) {
+        const s0 = side * (w - road.sidewalk), s1 = side * w, kerb = 0.14;
+        batch.quad('sidewalk', P(ax, az, ay, s0, kerb), P(bx, bz, by, s0, kerb), P(bx, bz, by, s1, kerb), P(ax, az, ay, s1, kerb), uv(tiles.sidewalk, s0, s1));
+        batch.quad('kerb', P(ax, az, ay, s0, top), P(bx, bz, by, s0, top), P(bx, bz, by, s0, kerb), P(ax, az, ay, s0, kerb));
+      }
+      const big = bridge.width > 6, lipLow = big ? -0.2 : -0.14, flange = big ? 0.14 : 0.08;
+      for (const side of [-1, 1]) {
+        const s = side * w, so = side * (w + 0.12), lip = side * (w + 0.2), web = side * (w - (big ? 0.3 : 0.12));
+        const face = (keyName, o, y1, y0) => batch.quad(keyName, P(ax, az, ay, o, y1), P(bx, bz, by, o, y1), P(bx, bz, by, o, y0), P(ax, az, ay, o, y0));
+        const shelf = (keyName, o0, o1, y) => batch.quad(keyName, P(ax, az, ay, o0, y), P(bx, bz, by, o0, y), P(bx, bz, by, o1, y), P(ax, az, ay, o1, y));
+        // The side of a bridge is not one flat slab: the kerb the railing stands on, the edge of the deck slab standing a little proud, the girder set
+        // back in its shadow below, and the girder's bottom flange coming out again.
+        const kh = bridge.deck ? 0.025 : 0.3;   /* (a deck's edge is all but flush: pieces of deck run into one another, and a kerb would lie across the floor) */ face('girder', so, kh, -0.02); shelf('girder', s - side * 0.12, so, kh); face('girder', s - side * 0.12, kh, top);
+        face('slab', lip, -0.02, lipLow); shelf('slab', so, lip, -0.02); shelf('web', web, lip, lipLow);
+        face('web', web, lipLow, -thick + flange); shelf('girder', web, so, -thick + flange); face('girder', so, -thick + flange, -thick);
+        const mx = (ax + bx) / 2 + px * s, mz = (az + bz) / 2 + pz * s, my = (ay + by) / 2, tilt = by - ay;
+        if (!bridge.deck) surface.solids.as('bridge_rail').segment(ax + px * s, az + pz * s, bx + px * s, bz + pz * s, 0.08, rail.height + 0.1, Math.min(ay, by));   // railing (it can be jumped, but beyond it is the river)
+        // The railing: a handrail with some thickness, a mid rail and a foot rail, posts with caps, and on road bridges thin balusters between the rails
+        const bar = (y0, y1, t, keyName = 'rail') => { for (const o of [s + t, s - t]) batch.quad(keyName, P(ax, az, ay, o, y1), P(bx, bz, by, o, y1), P(bx, bz, by, o, y0), P(ax, az, ay, o, y0)); shelf(keyName, s - t, s + t, y1); shelf(keyName, s - t, s + t, y0); };
+        // (a pedestrian deck has a light steel railing: a slim handrail, three thin bars and slender posts — not the stout parapet of a river bridge)
+        if (bridge.deck) { const K = 'c|#7f878c', n = Math.max(1, Math.round(len / 0.75));
+          // the railing is laid in short lengths, and left out wherever another piece of deck joins here: a way through, not a rail across it
+          for (let q = 0; q < n; q++) { const t0 = q / n, t1 = (q + 1) / n, A = [ax + (bx - ax) * t0 + px * s, ay + (by - ay) * t0, az + (bz - az) * t0 + pz * s], B = [ax + (bx - ax) * t1 + px * s, ay + (by - ay) * t1, az + (bz - az) * t1 + pz * s];
+            const mx = (A[0] + B[0]) / 2, mz = (A[2] + B[2]) / 2, my = (A[1] + B[1]) / 2;
+            if (deckOthers(bridge).some(o => { let best = Infinity, y = 0; for (let k = 1; k < o.points.length; k++) { const [cx, cz, cy] = o.points[k - 1], [ex, ez, ey] = o.points[k], ux = ex - cx, uz = ez - cz, l2 = ux * ux + uz * uz, t = l2 ? Math.max(0, Math.min(1, ((mx - cx) * ux + (mz - cz) * uz) / l2)) : 0, d = Math.hypot(mx - cx - t * ux, mz - cz - t * uz); if (d < best) { best = d; y = cy + (ey - cy) * t; } } return best < o.width / 2 + 0.25 && Math.abs(y - my) < 1.5; })) continue;
+            // (nor where this same deck doubles back on itself — a ramp with a hairpin: the inside rail of one leg would stand across the other leg at the turn)
+            if (real.some((c, k) => { if (!k) return false; const e = real[k - 1]; if ((e[0] === ax && e[1] === az) || (c[0] === bx && c[1] === bz) || (c[0] === ax && c[1] === az) || (e[0] === bx && e[1] === bz)) return false;
+              const ux = c[0] - e[0], uz = c[1] - e[1], l2 = ux * ux + uz * uz, t = l2 ? Math.max(0, Math.min(1, ((mx - e[0]) * ux + (mz - e[1]) * uz) / l2)) : 0; return Math.hypot(mx - e[0] - t * ux, mz - e[1] - t * uz) < w - 0.05 && Math.abs(e[2] + (c[2] - e[2]) * t - my) < 1.0; })) continue;
+            surface.solids.as('bridge_rail').segment(A[0], A[2], B[0], B[2], 0.06, rail.height + 0.1, Math.min(A[1], B[1]));
+            const strip = (y0, y1) => batch.quad(K, [A[0], A[1] + y1, A[2]], [B[0], B[1] + y1, B[2]], [B[0], B[1] + y0, B[2]], [A[0], A[1] + y0, A[2]]);
+            strip(rail.height - 0.05, rail.height); for (const h of [0.34, 0.58, 0.8]) strip(h * rail.height - 0.013, h * rail.height + 0.013);
+            batch.quad(K, [A[0] - px * 0.03, A[1] + rail.height, A[2] - pz * 0.03], [B[0] - px * 0.03, B[1] + rail.height, B[2] - pz * 0.03], [B[0] + px * 0.03, B[1] + rail.height, B[2] + pz * 0.03], [A[0] + px * 0.03, A[1] + rail.height, A[2] + pz * 0.03]);
+            if (q % 3 === 0) batch.box(K, A[0], A[1] + (rail.height + kh) / 2, A[2], dx, dz, 0.028, (rail.height - kh) / 2, 0.028); }
+          continue; }
+        bar(rail.height - 0.07, rail.height, 0.055); bar(rail.height * 0.55 - 0.05, rail.height * 0.55, 0.03); if (big) bar(0.36, 0.41, 0.03);
+        const post = (x, z, y) => { fine.box(railKey, x + px * s, y + (rail.height + 0.3) / 2, z + pz * s, dx, dz, 0.075, (rail.height - 0.3) / 2 + 0.02, 0.075); fine.box(railDark, x + px * s, y + rail.height + 0.045, z + pz * s, dx, dz, 0.095, 0.025, 0.095); };
+        post(ax, az, ay); if (i === pts.length - 2) post(bx, bz, by);
+        if (big) for (let d = 0.16; d < len - 0.08; d += 0.16) { const t = d / len, x = ax + (bx - ax) * t + px * s, z = az + (bz - az) * t + pz * s, y = ay + (by - ay) * t; fine.box(railKey, x, y + (0.41 + rail.height * 0.55 - 0.05) / 2, z, dx, dz, 0.011, (rail.height * 0.55 - 0.05 - 0.41) / 2, 0.011); }
+        // Under the deck edge: stiffening ribs on the girder every couple of metres, and here and there the pipe that drains the road
+        const k0 = Math.ceil((along - len) / 2.2), k1 = Math.floor(along / 2.2);
+        for (let k = k0; k <= k1; k++) { const d = k * 2.2 - (along - len); if (d < 0 || d >= len) continue; const t = d / len, x = ax + (bx - ax) * t, z = az + (bz - az) * t, y = ay + (by - ay) * t, mid = (web + so) / 2;
+          fine.box('c|#8f8b82', x + px * mid, y + (lipLow - thick + flange) / 2, z + pz * mid, dx, dz, 0.03, (lipLow + thick - flange) / 2, Math.abs(so - web) / 2 - 0.01);
+          if (big && k % 3 === 0) { fine.prism('c|#6f7477', x + px * (lip - side * 0.06), y - thick - 0.3, y + lipLow, z + pz * (lip - side * 0.06), 0.04, 6); } }
+      }
+      batch.quad('girder', P(ax, az, ay, -w - 0.12, -thick), P(bx, bz, by, -w - 0.12, -thick), P(bx, bz, by, w + 0.12, -thick), P(ax, az, ay, w + 0.12, -thick));
+      // a steep stretch of a deck is a flight of steps: treads on the slope, with a dark nosing line on each
+      if (bridge.deck && Math.abs(by - ay) / len > 0.22) for (let d = 0.16; d < len; d += 0.32) { const t = d / len, x = ax + (bx - ax) * t, z = az + (bz - az) * t, y = ay + (by - ay) * t + Math.abs(by - ay) / len * 0.16;
+        batch.box('slab', x, y + top - 0.07, z, dx, dz, 0.16, 0.085, w - 0.1); fine.box('c|#55524c', x - dx * Math.sign(by - ay) * 0.15, y + top + 0.016, z - dz * Math.sign(by - ay) * 0.15, dx, dz, 0.02, 0.004, w - 0.12); }
+    }
+    if (bridge.deck) {                                                   // a deck stands on slim columns, set where they do not land on a track, a carriageway or a building
+      for (let i = 2; i < real.length - 1; i += 4) { let k = i, okAt = -1; for (const o of [0, 1, -1]) { const q = real[i + o]; if (!q) continue; const v = surface.classAt(q[0], q[1]); if (v !== 9 && v !== 30 && v !== 20 && !(v >= 14 && v <= 17) && !surface.railAt?.(q[0], q[1]) && !deckOthers(bridge).some(d => d.points.some((e, m) => m && (() => { const c = d.points[m - 1], ux = e[0] - c[0], uz = e[1] - c[1], l2 = ux * ux + uz * uz, t = l2 ? Math.max(0, Math.min(1, ((q[0] - c[0]) * ux + (q[1] - c[1]) * uz) / l2)) : 0; return Math.hypot(q[0] - c[0] - t * ux, q[1] - c[1] - t * uz) < d.width / 2 + 0.5 && c[2] + (e[2] - c[2]) * t < q[2] - 0.5; })()))) { okAt = i + o; break; } }   /* nor through a lower piece of deck that passes beneath */
+        if (okAt < 0) continue; k = okAt; const [x, z, y] = real[k], g = surface.heightAt(x, z); if (y - g < 2.2) continue; const a = real[k - 1], b = real[Math.min(real.length - 1, k + 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L;
+        batch.box('pier', x, (g + y - thick) / 2 - 0.2, z, ux, uz, 0.22, (y - thick - g) / 2 + 0.2, 0.22); batch.box('pier', x, y - thick - 0.14, z, ux, uz, 0.3, 0.14, Math.max(0.5, w * 0.8)); batch.box('pier', x, g + 0.08, z, ux, uz, 0.4, 0.12, 0.4);
+        surface.solids.as('pillar').circle(x, z, 0.3, Math.max(0.5, y - thick - 0.6 - g), g); }   /* it stops under the deck: one walks over its head */
+      continue; }
+    // end posts (the four corners of the bridge) and abutments
+    for (const [end, next] of [[real[0], real[1]], [real.at(-1), real.at(-2)]]) {
+      const len = Math.hypot(next[0] - end[0], next[1] - end[1]) || 1, ux = (next[0] - end[0]) / len, uz = (next[1] - end[1]) / len;
+      for (const side of [-1, 1]) batch.box('girder', end[0] - uz * side * w, end[2] + (rail.height + 0.25) / 2, end[1] + ux * side * w, ux, uz, 0.2, (rail.height + 0.25) / 2, 0.2, { bottom: true });
+      for (const side of [-1, 1]) { const ex = end[0] - uz * side * w, ez = end[1] + ux * side * w;                                    // a cap stone on each end post, and the bridge's name plate on its road face
+        fine.box('c|#8f8b82', ex, end[2] + rail.height + 0.25 + 0.035, ez, ux, uz, 0.235, 0.035, 0.235); fine.box('c|#a9a59b', ex, end[2] + rail.height + 0.25 + 0.085, ez, ux, uz, 0.16, 0.02, 0.16);
+        fine.box('c|#3d4a44', ex + uz * side * 0.205, end[2] + rail.height * 0.72, ez - ux * side * 0.205, ux, uz, 0.12, 0.18, 0.008); fine.box('c|#c9b46a', ex + uz * side * 0.214, end[2] + rail.height * 0.72, ez - ux * side * 0.214, ux, uz, 0.07, 0.14, 0.003); }
+      batch.quad('joint', [end[0] - uz * w, end[2] + top + 0.014, end[1] + ux * w], [end[0] + uz * w, end[2] + top + 0.014, end[1] - ux * w], [end[0] + uz * w + ux * 0.14, end[2] + top + 0.014, end[1] - ux * w + uz * 0.14], [end[0] - uz * w + ux * 0.14, end[2] + top + 0.014, end[1] + ux * w + uz * 0.14]);   // expansion joint
+      if (surface.wet.at(end[0], end[1])) {                                // a road that ends over water (a pier): close the end with a railing
+        for (const h of [rail.height, rail.height * 0.55]) batch.box('rail', end[0], end[2] + h - 0.05, end[1], -uz, ux, w, 0.05, 0.04);
+        surface.solids.as('bridge_rail').segment(end[0] + uz * w, end[1] - ux * w, end[0] - uz * w, end[1] + ux * w, 0.1, rail.height + 0.1, end[2]);     // the end railing is solid too
+        continue;
+      }
+      // Abutment: a little wider than the bridge and set across its end, to hide the cut slope of the bank
+      const x = end[0] + ux * 0.9, z = end[1] + uz * 0.9, low = Math.min(surface.heightAt(end[0] + ux * 4, end[1] + uz * 4), surface.heightAt(x, z)) - 1.5;
+      batch.box('pier', x, (end[2] - 0.06 + low) / 2, z, -uz, ux, w + 0.1, (end[2] - 0.06 - low) / 2, 0.9, { bottom: true });
+    }
+    // piers
+    if (bridge.width > 6) for (let i = 5; i < real.length - 4; i += 8) {
+      const [x, z, y] = real[i], ground = surface.heightAt(x, z);
+      if (y - ground < 1.5) continue;
+      const a = real[i - 1], b = real[i + 1], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      const qx = -(b[1] - a[1]) / len, qz = (b[0] - a[0]) / len, under = y - thick;                                                     // a pier: a column narrower than the deck, a wider cap beam under the girders, and a footing at the water
+      batch.box('pier', x, (under - 0.6 + ground) / 2 - 0.5, z, qx, qz, w * 0.62, (under - 0.6 - ground) / 2 + 0.5, 0.55);
+      batch.box('pier', x, under - 0.3, z, qx, qz, w * 0.96, 0.3, 0.75); batch.box('pier', x, ground + 0.1, z, qx, qz, w * 0.72, 0.35, 0.8);
+    }
+  }
+  const colors = { line: G.lineYellow, white: G.line, kerb: G.curb || '#b9b6ad', girder: '#a29e94', slab: '#b7b3a8', web: '#85817a', joint: '#34342f', rail: rail.color, pier: '#a39f95' };
+  const detail = detailTexture(), wetLook = preset.mood.wet;
+  const textured = (kind, base) => { const map = toTexture(groundPattern(kind, base, G.pavingJoint, 5, 256)); return addGroundDetail(new THREE.MeshStandardMaterial({ map, roughness: wetLook ? 0.32 : 0.95, metalness: wetLook ? 0.12 : 0, side: THREE.DoubleSide }), detail); };
+  const group = new THREE.Group(); group.name = 'Bridges';
+  const parts = batch.meshes(key => key === 'asphalt' ? textured('asphalt', G.asphalt) : key === 'paving' ? textured('paving', G.paving) : key === 'sidewalk' ? textured('paving', G.sidewalk)
+    : new THREE.MeshStandardMaterial({ color: key.startsWith('c|') ? key.slice(2) : colors[key], roughness: 0.9, side: THREE.DoubleSide }));
+  if (parts.length) group.add(...parts);                              // a town with no bridges adds nothing
+  { const details = fine.meshes(); if (details.length) group.add(...details); }
+  return group;
+}
+
+// No open edge anywhere above the ground. Called once everything that can be walked on above the ground has been built (bridges, decks, platforms,
+// stairs): a walker must not be able to step off into the air, in play or in a simulation that reads the town.
+export function buildDeckGuards(preset, surface) {
+  const batch = new Batch(), rail = preset.props.bridgeRail;
+  // No open edge on a deck: after the railings are laid, every cell on the rim of a deck that stands more than a metre above the ground is looked at, and
+  // where no railing guards it (an outside corner where two pieces meet, an end that stops in mid-air) a short length of railing is put there.
+  { const D = surface.deck, D2 = surface.deck2, n = D.n, cell = surface.cell, halfT = surface.half, K = 'c|#7f878c', isDeck = id => Boolean(id) && surface.decks[id - 1]?.kind !== 'terrace';   /* every kind of deck — footbridges and station decks, bridges, platforms up on a viaduct and the stairs to them — but not the stepped terraces at a river's edge, which are open to the bank by design */
+    const any = (c, r) => c >= 0 && r >= 0 && c < n && r < n && (D.data[r * n + c] || D2.data[r * n + c]);
+    for (let r = 1; r < n - 1; r++) for (let c = 1; c < n - 1; c++) { const id = D.data[r * n + c]; if (!isDeck(id) && !isDeck(D2.data[r * n + c])) continue;
+      const x = (c + 0.5) * cell - halfT, z = (r + 0.5) * cell - halfT, y = surface.groundAt(x, z, 1e4); if (surface.classAt(x, z) === 30) continue;
+      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { if (any(c + dc, r + dr)) continue;
+        { const qx = x + dc * cell, qz = z + dr * cell, below = surface.groundAt(qx, qz, y); if (!(y - below > 1.2) || !surface.canWalk(qx, qz, below)) continue; }   /* an edge is open only where one could step off it and drop: not beside water, nor where the next cell is no lower */ const ex = x + dc * (cell * 0.5 + 0.3), ez = z + dr * (cell * 0.5 + 0.3);   /* (a little outside the cell: the floor as drawn runs up to half a metre past the last whole cell, and a railing on the cell's own edge narrowed the stairs) */
+        if (surface.classAt(x + dc * cell, z + dr * cell) === 30) continue;                                               // the wall of a building stands there
+        if (surface.solids.hit(x + dc * cell * 0.9, z + dr * cell * 0.9, y, 0.3) || surface.solids.hit(x + dc * cell * 0.5, z + dr * cell * 0.5, y, 0.3)) continue;   // a railing (or a wall) is there already
+        const tx = dr ? 1 : 0, tz = dc ? 1 : 0, H = rail.height;
+        surface.solids.as('bridge_rail').segment(ex - tx * cell / 2, ez - tz * cell / 2, ex + tx * cell / 2, ez + tz * cell / 2, 0.06, H + 0.1, y);
+        batch.box(K, ex, y + H - 0.025, ez, tx, tz, cell / 2 + 0.03, 0.025, 0.028); for (const h of [0.34, 0.58, 0.8]) batch.box(K, ex, y + h * H, ez, tx, tz, cell / 2 + 0.03, 0.013, 0.012);
+        if ((c + r) % 3 === 0) batch.box(K, ex, y + H / 2, ez, tx, tz, 0.028, H / 2, 0.028); } } }
+  const group = new THREE.Group(); group.name = 'Deck guards';
+  const parts = batch.meshes(key => new THREE.MeshStandardMaterial({ color: key.slice(2), roughness: 0.7, metalness: 0.3, side: THREE.DoubleSide }));
+  if (parts.length) group.add(...parts);
+  return group;
+}
