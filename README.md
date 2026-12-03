@@ -90,13 +90,13 @@ The camera paths are scripted for filming. The character is moved by the same ke
     <td width="52%"><img src="docs/media/loop-run.webp" alt="Takanyan, a cat-eared character in glasses and a black jacket, runs up the middle of a street towards the camera and jumps"></td>
     <td>
       The character in every picture here is <b>Takanyan</b>. She began as <b>one 2D drawing</b>.<br><br>
-      <b><a href="https://github.com/ntakafumi/Image2Playable">Image2Playable</a></b> is the companion project that made her: it turns a single picture of a character into a textured, rigged 3D model with <i>idle, walk, jog, run</i> and <i>jump</i>, on Google Colab. No modelling or rigging by hand.<br><br>
+      <b><a href="https://github.com/ntakafumi/ImageToPlayable">Image2Playable</a></b> is the companion project that made her: it turns a single picture of a character into a textured, rigged 3D model with <i>idle, walk, jog, run</i> and <i>jump</i>, on Google Colab. No modelling or rigging by hand.<br><br>
       HakoniwaCity is where that character gets a world to run in.
     </td>
   </tr>
 </table>
 
-1. **Make the character.** Open [Image2Playable](https://github.com/ntakafumi/Image2Playable), give it one picture, and download the GLB it produces.
+1. **Make the character.** Open [Image2Playable](https://github.com/ntakafumi/ImageToPlayable), give it one picture, and download the GLB it produces.
 2. **Bring it in.** In HakoniwaCity press **Character GLB** and choose the file. It is read inside your browser and uploaded nowhere.
 3. **Run.** The town's keys now move your character.
 

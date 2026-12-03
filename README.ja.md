@@ -90,13 +90,13 @@
     <td width="52%"><img src="docs/media/loop-run.webp" alt="眼鏡に黒い上着の猫耳のキャラクター「たかにゃん」が、通りのまん中をこちらへ走ってきて跳ぶ"></td>
     <td>
       ここに出てくるキャラクターは、すべて <b>たかにゃん</b> です。もとは <b>1 枚の 2D の絵</b>でした。<br><br>
-      <b><a href="https://github.com/ntakafumi/Image2Playable">Image2Playable</a></b> は、たかにゃんを作った姉妹プロジェクトです。キャラクターの絵 1 枚から、色のついた 3D モデルを作り、骨を入れ、<i>待機・歩き・軽い走り・走り・ジャンプ</i>の動きを付けます。Google Colab で動き、手でモデルを作ったり骨を入れたりする作業は要りません。<br><br>
+      <b><a href="https://github.com/ntakafumi/ImageToPlayable">Image2Playable</a></b> は、たかにゃんを作った姉妹プロジェクトです。キャラクターの絵 1 枚から、色のついた 3D モデルを作り、骨を入れ、<i>待機・歩き・軽い走り・走り・ジャンプ</i>の動きを付けます。Google Colab で動き、手でモデルを作ったり骨を入れたりする作業は要りません。<br><br>
       HakoniwaCity は、そのキャラクターが走り回るための世界です。
     </td>
   </tr>
 </table>
 
-1. **キャラクターを作る。** [Image2Playable](https://github.com/ntakafumi/Image2Playable) を開き、絵を 1 枚渡して、できた GLB をダウンロードします。
+1. **キャラクターを作る。** [Image2Playable](https://github.com/ntakafumi/ImageToPlayable) を開き、絵を 1 枚渡して、できた GLB をダウンロードします。
 2. **連れてくる。** HakoniwaCity で「**キャラクター GLB**」を押して、そのファイルを選びます。ファイルはブラウザの中で読むだけで、どこにもアップロードされません。
 3. **走る。** 町のキーが、そのまま自分のキャラクターを動かします。
 
