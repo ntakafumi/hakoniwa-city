@@ -1,0 +1,9 @@
+node_modules/
+.DS_Store
+# Data made from real maps is published only after checking the credits (NOTICE.md)
+examples-local/
+*.glb
+*.webm
+*.mp4
+# the README's demo video is the one recording that is published
+!docs/media/*.mp4
