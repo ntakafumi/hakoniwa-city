@@ -31,7 +31,7 @@ button.primary{background:#1d5a6e;border-color:#1d5a6e;color:#fff;font-weight:60
 .check{display:flex;gap:6px;align-items:center;margin-top:6px}
 .check input{margin:0}
 .slider{display:flex;flex-direction:column;gap:2px;margin-top:6px;font-size:12px;color:#3d5560}
-.slider[hidden]{display:none}
+[hidden]{display:none!important}
 #advanced{margin-top:6px}
 #advanced summary{cursor:pointer;color:#47606a;font-size:13px;padding:2px 0}
 .slider input{width:100%;margin:0}
@@ -52,6 +52,15 @@ body.photo #panel,body.photo #bar{display:none}
 #credit a{color:#145270;margin-left:8px}
 #credit a:first-child{margin-left:0}
 #title:empty,#facts:empty,#credit:empty{display:none}
+#avatar-motions summary{cursor:pointer}
+#motion-options label{display:grid;grid-template-columns:5.5em minmax(0,1fr);align-items:center;gap:6px;margin:6px 0}
+#motion-options select{min-width:0;width:100%}
+#avatar-bridge{background:#f0f6f7;border:1px dashed #91adb2;padding:9px 10px;margin:6px 0;border-radius:8px;font-size:12px;line-height:1.55}
+#avatar-bridge a{display:block;font-weight:700;font-size:13px;color:#155462;text-underline-offset:3px}
+#avatar-bridge.drop{background:#fff2c3;border-color:#986700}
+#avatar-bridge .file{margin-top:5px;padding:5px 9px;font-weight:600}
+#avatar-bridge small{margin-left:6px;font-size:11px}
+#avatar-note{display:block;overflow-wrap:anywhere;font-weight:600;color:#155462}
 </style>
 </head>
 <body>
@@ -67,15 +76,29 @@ body.photo #panel,body.photo #bar{display:none}
     <label><span data-i18n="panel.lon">Longitude</span><input id="lon" type="number" step="any"></label>
     <label><span data-i18n="panel.size">Side (m)</span><input id="size" type="number" value="500" min="100" max="1000" step="50"></label>
   </div>
-  <label class="check"><input id="global-dem" type="checkbox" checked><span data-i18n="panel.globalDem">Outside Japan, use Open-Meteo elevation (non-commercial)</span></label>
+  <label class="check"><input id="commercial" type="checkbox" checked><span data-i18n="region.commercial">Exclude non-commercial APIs</span></label>
+  <label class="check"><input id="global-dem" type="checkbox" disabled><span data-i18n="panel.globalDem">Outside Japan, use Open-Meteo elevation (non-commercial)</span></label>
   <div class="buttons"><button id="generate" class="primary" data-i18n="panel.generate">Build the town</button><button id="sample" data-i18n="panel.sample">Sample (fictional town)</button></div>
 
+  <details id="regional-panel">
+    <summary data-i18n="region.title">Optional data for Japan</summary>
+    <label class="check"><input type="checkbox" id="plateau" checked><span data-i18n="region.city">PLATEAU</span></label>
+    <label class="check"><input type="checkbox" id="aerial" checked><span data-i18n="region.air">Ortho</span></label>
+    <label class="check"><input type="checkbox" id="points" checked><span data-i18n="region.points">Tokyo LAS</span></label>
+    <div class="buttons"><button id="region-load" data-i18n="region.load">Fetch</button>
+    <label class="file"><span data-i18n="region.file">Tokyo LAS</span><input type="file" id="las" accept=".las"></label></div>
+    <small id="region-report" role="status"></small>
+  </details>
+  <button id="refresh-shops" hidden data-i18n="panel.update">Update shops and stations</button>
   <h2 data-i18n="panel.look">2. Look and walking</h2>
+  <label><span data-i18n="panel.names">Display mapped shop names</span><input type="checkbox" id="shop-names" checked></label>
+  <label><span id="detail-label" data-i18n="panel.detail">Architecture HD</span><input type="checkbox" id="realism" checked></label>
   <label><span data-i18n="panel.preset">Preset</span><select id="preset"></select></label>
   <label class="slider"><span><span data-i18n="panel.time">Time</span> <output id="time-label">15:00</output></span><input id="time" type="range" min="0" max="24" step="0.25" value="15"></label>
   <div class="row"><label><span data-i18n="panel.weather">Weather</span><select id="weather"></select></label><label><span data-i18n="panel.season">Season</span><select id="season"></select></label></div>
   <div class="row"><label><span data-i18n="panel.policy">Walkable area</span><select id="policy"></select></label><label><span data-i18n="panel.finish">Finish</span><select id="finish"></select></label></div>
   <label class="check"><input id="reflect" type="checkbox" checked> <span data-i18n="panel.reflect">Reflections on water (heavier)</span></label>
+  <label class="check"><input id="quality-lock" type="checkbox"> <span data-i18n="panel.lock">Lock high quality (2×, high GPU load)</span></label>
   <label class="check"><input id="light" type="checkbox"> <span data-i18n="panel.light">Run lighter (for slower computers)</span></label>
   <label class="check"><input id="backdrop" type="checkbox"> <span data-i18n="panel.backdrop">Distant hills beyond the town</span></label>
   <details id="advanced"><summary data-i18n="panel.advanced">More settings</summary>
@@ -87,13 +110,23 @@ body.photo #panel,body.photo #bar{display:none}
   </details>
 
   <h2 data-i18n="panel.play">3. Play</h2>
+  <div id="avatar-bridge">
+    <a href="https://takafumina.itch.io/image2playable" id="avatar-create" target="_blank" rel="noopener noreferrer" data-i18n="avatar.create">Make a character with Image2Playable ↗</a>
+    <div id="avatar-guide" data-i18n="avatar.guide">Use a front view or a four-view sheet in the new tab. Download the GLB, then return here.</div>
+    <label class="file"><span data-i18n="panel.avatar">Character GLB</span><input id="avatar" type="file" accept=".glb,model/gltf-binary" aria-describedby="avatar-guide"></label><small data-i18n="avatar.drop">or drop a GLB here</small>
+    <output id="avatar-note" aria-live="polite"></output>
+  </div>
   <div class="buttons">
-    <label class="file"><span data-i18n="panel.avatar">Character GLB</span><input id="avatar" type="file" accept=".glb,model/gltf-binary"></label>
+    <label id="avatar-light-row" hidden><span><span data-i18n="panel.ev">GLB brightness (EV)</span> <output id="avatar-ev-label">0</output></span><input type="range" id="avatar-ev" min="-2" max="5" step=".25" value="0"></label>
     <label class="inline"><span data-i18n="panel.height">Height</span> <input id="avatar-height" type="number" value="1.7" min="0.2" max="4" step="0.1"> m</label>
     <button id="turn" disabled data-i18n="panel.turn">Turn 180°</button>
-    <button id="follow" data-i18n="panel.follow">Follow</button><button id="orbit" data-i18n="panel.orbit">Overview</button><button id="reset" data-i18n="panel.reset">Back to start</button>
+    <button id="follow" data-i18n="panel.follow">Follow</button><button id="district-view" data-i18n="panel.district">Above player</button><button id="orbit" data-i18n="panel.orbit">Overview</button><button id="reset" data-i18n="panel.reset">Back to start</button>
     <button id="photo" disabled data-i18n="panel.photo">Photo</button><button id="photo-mode" data-i18n="panel.photoMode">Photo mode (H)</button><button id="record" disabled data-i18n="panel.record">Record</button><button id="stop" disabled data-i18n="panel.stop">Stop</button>
   </div>
+  <details id="avatar-motions" hidden>
+    <summary data-i18n="panel.motions">Assign character animations</summary>
+    <div id="motion-options"></div>
+  </details>
   <label class="slider"><span><span data-i18n="panel.fov">Field of view</span> <output id="fov-label">50°</output></span><input id="fov" type="range" min="18" max="85" step="1" value="50"></label>
   <label class="slider"><span data-i18n="panel.blur">Background blur</span><input id="blur" type="range" min="0" max="1" step="0.05" value="0"></label>
   <label class="slider" id="outline-row" hidden><span data-i18n="panel.outline">Outlines (anime finish)</span><input id="outline" type="range" min="0" max="1" step="0.05" value="0.6"></label>

@@ -1,6 +1,6 @@
 {
   "name": "hakoniwa-city",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Build walkable 3D towns from maps in the browser, with three.js",
   "type": "module",
   "main": "src/index.js",
@@ -16,12 +16,14 @@
     "docs",
     "prompts",
     "LICENSE",
+    "CHANGELOG.md",
+    "THIRD_PARTY_FONTS.md",
     "NOTICE.md",
     "NOTICE.ja.md",
     "README.ja.md"
   ],
   "scripts": {
-    "test": "node tests/smoke.mjs",
+    "test": "node tests/avatar-depth.mjs && node tests/smoke.mjs && node tests/shop-context.mjs && node tests/regional.mjs && node tests/cycle-sites.mjs && node tests/tower-supports.mjs && node tests/wall-visibility.mjs && node tests/quad-index.mjs && node tests/avatar-motion.mjs && node tests/sun-survey.mjs && node tests/tower-court.mjs && node tests/approach.mjs && node tests/ground-update.mjs && node tests/bus-bays.mjs && node tests/station-square.mjs && node tests/map-detail.mjs && node tests/mapped-sites.mjs && node tests/street-finish.mjs && node tests/fringe.mjs && node tests/edge-walk.mjs && node tests/chilled-case.mjs && node tests/street-front.mjs && node tests/shop-light.mjs && node tests/retry.mjs && node tests/frame-budget.mjs",
     "demo": "node tools/make-demo.mjs",
     "build": "node tools/build-single.mjs",
     "serve": "python3 -m http.server 8000",
@@ -46,7 +48,7 @@
     "type": "git",
     "url": "git+https://github.com/ntakafumi/hakoniwa-city.git"
   },
-  "homepage": "https://ntakafumi.github.io/hakoniwa-city/",
+  "homepage": "https://github.com/ntakafumi/hakoniwa-city/tree/release-0.3.0-rc5",
   "bugs": {
     "url": "https://github.com/ntakafumi/hakoniwa-city/issues"
   }

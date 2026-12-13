@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/logo/hakoniwa-city.svg" alt="HakoniwaCity" width="640"></p>
 
-<h1 align="center">HakoniwaCity</h1>
+<h1 align="center">HakoniwaCity 0.3.0 RC5</h1>
 
 <p align="center">
   <b>Type a place name. Get a 3D town you can run through, with your own character.</b><br>
@@ -15,12 +15,75 @@
   <img alt="three.js" src="https://img.shields.io/badge/three.js-r180-black">
   <img alt="No build step" src="https://img.shields.io/badge/build%20step-none-blue">
   <img alt="No AI needed" src="https://img.shields.io/badge/AI-not%20required-8a2be2">
-  <a href="https://colab.research.google.com/github/ntakafumi/hakoniwa-city/blob/main/colab/HakoniwaCity_Colab.ipynb"><img alt="Open In Colab" src="https://colab.research.google.com/assets/colab-badge.svg"></a>
+  <a href="https://colab.research.google.com/github/ntakafumi/hakoniwa-city/blob/release-0.3.0-rc5/colab/HakoniwaCity_Colab.ipynb"><img alt="Open In Colab" src="https://colab.research.google.com/assets/colab-badge.svg"></a>
 </p>
+
+<p align="center"><img src="docs/media/journey-030.webp" width="720" alt="The camera rises over Koenji, follows a passing train at Kamakurakokomae and glides down to Takanyan on the beach. After Tokyo Tower, it returns to the alley."></p>
+
+[From the alleys of Koenji to the Kamakura shoreline with Takanyan (47 s, MP4)](docs/media/journey-030.mp4)
+
+Captured in the 0.3.0 browser app with keyboard controls, scripted camera moves, timed trains and fixed time steps.
+Trains and building details are approximations. Playback does not measure live performance.
+The GitHub build does not include the Takanyan model.
+
+| [![Seaside train in Kamakura](docs/media/journey-train.jpg)](docs/media/journey-train.jpg) | [![Beach at dusk](docs/media/journey-sea.jpg)](docs/media/journey-sea.jpg) |
+|---|---|
+| [![Koenji by day](docs/media/koenji-030-run.jpg)](docs/media/koenji-030-run.jpg) | [![Snow on a side street](docs/media/journey-snow.jpg)](docs/media/journey-snow.jpg) |
+| [![Rain in Koenji](docs/media/journey-rain.jpg)](docs/media/journey-rain.jpg) | [![Tokyo Tower at night](docs/media/journey-tower.jpg)](docs/media/journey-tower.jpg) |
+
+OpenFreeMap © OpenMapTiles · [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)  
+Processed GSI Japan DEM10B and DEM5A elevation tiles.
+Koenji uses adapted PLATEAU (Suginami and Nakano, 2025), PLATEAU-Ortho (GSI Japan, 2023) and Tokyo Metropolitan Government point cloud data ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) · [Data sources (Japanese)](docs/REGIONAL.ja.md)  
+Takanyan © Takafumi Nakanishi
+
+## New in 0.3.0
+
+Open the downloaded `dist/hakoniwa.html` in a browser and select **Sample (fictional town)** to try the controls with the stick figure.
+Load your own animated GLB, walk with WASD, hold Shift to run and press Space to jump.
+The app uses no generative AI. Loading Three.js, searching for places and fetching maps require an internet connection.
+
+For walking, try the Realistic finish with high quality lock off.
+Road exposure influences window layout. Shop lighting, interiors and planting are inferred and may differ from the actual location.
+Some mapped roads extend up to 125 m beyond the original square when the downloaded tiles contain enough data.
+This outer strip is simplified, can end at a visible road and is excluded from simulation exports.
+
+[Regional data guide (Japanese)](docs/REGIONAL.ja.md) covers optional CityGML height, aerial roof colour and local Tokyo LAS input. Free non-commercial elevation requests are disabled by default.
+
+Small buildings near stations use mapped businesses, nearby shops, station entrances and land use to infer a suitable frontage.
+Where map data is incomplete, the result may differ from the actual tenant.
+
+Architecture HD adds recessed entrances and slatted balconies to selected two-storey homes.
+In the Real finish, wheel tracks, wet asphalt and puddles reflect different amounts of light.
+On mapped beaches, surf follows the sand and water boundaries.
+In light mode, the wet-road shader uses the sky and local lighting in place of a second view of the street.
+Turn reflections off to reduce rendering cost.
+After loading a character, adjust GLB brightness independently of the town lighting.
+
+When building a town, the app matches OSM building outlines to tile footprints and uses available building types, levels, heights, roof shapes and colours.
+If the data arrives late, choose “Update buildings, shops and stations”.
+You can also use Open JSON after generating a town to load local OSM map JSON or Overpass JSON with geometry for the same area.
+The statistics show how many buildings use these attributes. Scene JSON records the way ID in `osmWay` and applied attributes in `mappedFields`.
+Lock high quality doubles both CSS dimensions of the drawing buffer and disables automatic quality reductions, increasing GPU load.
+
+<details><summary>Earlier street views (0.2.0)</summary>
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/media/shot-street.jpg" alt="A corner of a shopping street by day: a liquor shop and a tea shop with latticed fronts, balconies above, a vending machine, guard rails and a tree"><br><sub>A shopping street from where a resident stands</sub></td>
+    <td width="33%"><img src="docs/media/shot-shopfront.jpg" alt="A sweet shop with a striped awning; through its sliding doors shelves and a counter can be seen"><br><sub>Behind the doors there is a room: shelves, a counter, goods</sub></td>
+    <td width="33%"><img src="docs/media/shot-dusk-shop.jpg" alt="A soba shop at dusk with its lights on behind the lattice"><br><sub>At dusk the rooms light up</sub></td>
+  </tr>
+</table>
+
+</details>
+
+<details><summary>Earlier footage from Kamakurakōkō-mae (0.1.0)</summary>
 
 <p align="center"><img src="docs/media/hero.webp" width="100%" alt="At dusk a cat-eared character runs along a beach; the camera draws back and up, without a cut, until the whole coast, the railway and the town are in view and the sea runs to the horizon"></p>
 
 <p align="center"><sub>One shot, no cut: from a character running on the beach to the whole coast. Kamakurakōkō-mae on the Enoden line, Japan, built from OpenStreetMap data served by OpenFreeMap (OpenFreeMap © OpenMapTiles, data from OpenStreetMap, © OpenStreetMap contributors; elevation simplified by hand, street trees set to 0). The camera path is scripted for the film; the character moves by the same W / Shift / Space input you use. <a href="docs/media/hakoniwa-demo.mp4">Full video, 54 s (MP4)</a></sub></p>
+
+</details>
 
 ## Not a video. A place you can play in.
 
@@ -30,35 +93,37 @@ Plenty of tools turn a map into something nice to look at. HakoniwaCity turns it
 - **Your own character.** Load any GLB that has `idle`, `walk`, `run` and `jump` animations and play as it. See [Bring your own hero](#bring-your-own-hero--from-a-single-picture).
 - **Any place.** Search by name, or give a latitude and longitude. Buildings, roads, rivers, bridges, railways and elevation come from open map data.
 - **A town that moves.** Trains stop at stations, water flows downhill, trees sway, petals and fireflies drift, and running kicks up dust, spray or snow.
-- **Your light.** Drag the time slider from dawn to night, change the weather and the season, and take pictures in photo mode. Two finishes: a soft picture-book look and an anime look with ink outlines.
+- **Your light.** Change the time, season and weather, switch between finishes including Real and Anime, and take photos.
 - **Yours to change.** The town is a JSON blueprint you can edit, the look is a preset file, the code is a small library, and an AI kit hands everything to a coding agent when you want more.
+
+## Ten views from 0.3.0
 
 <table>
   <tr>
-    <td><img src="docs/media/shot-kamakura-crossing.jpg" alt="A level crossing above the sea as a train passes at dusk"><br><sub>Kamakurakōkō-mae: the crossing above the sea</sub></td>
-    <td><img src="docs/media/shot-kamakura-shore.jpg" alt="The character at the water's edge at sunset"><br><sub>Run down to the beach yourself</sub></td>
+    <td><img src="docs/media/shot-kamakura-crossing.jpg" alt="A train passes the seaside crossing at Kamakurakōkō-mae"><br><sub>A train passes the seaside crossing at Kamakurakōkō-mae</sub></td>
+    <td><img src="docs/media/shot-kamakura-shore.jpg" alt="Takanyan on the beach at sunset"><br><sub>Takanyan on the beach at sunset</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/shot-onomichi.jpg" alt="A steep green hillside of houses, paths and steps above a railway, seen from the air"><br><sub>Onomichi: the hill really is that steep (elevation from GSI Japan)</sub></td>
-    <td><img src="docs/media/shot-overview.jpg" alt="The whole sample town from above"><br><sub>The sample town: every building, road and river is walkable ground</sub></td>
+    <td><img src="docs/media/shot-onomichi.jpg" alt="Paths above the railway on the slopes of Mount Senkoji in Onomichi"><br><sub>Paths above the railway on the slopes of Mount Senkoji in Onomichi</sub></td>
+    <td><img src="docs/media/shot-overview.jpg" alt="The river and bridges in the sample town"><br><sub>The river and bridges in the sample town</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/shot-run.jpg" alt="A cat-eared character running up the middle of a street towards the camera"><br><sub>Street level, with your own character</sub></td>
-    <td><img src="docs/media/shot-anime.jpg" alt="The anime finish with ink outlines"><br><sub>The anime finish</sub></td>
+    <td><img src="docs/media/shot-run.jpg" alt="Takanyan running across a crosswalk"><br><sub>Takanyan running across a crosswalk</sub></td>
+    <td><img src="docs/media/shot-anime.jpg" alt="The sample town with the anime finish"><br><sub>The sample town with the anime finish</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/shot-tokyo-tower.jpg" alt="Tokyo Tower standing over the town around it"><br><sub>Tokyo Tower: landmarks are built to their real shape</sub></td>
-    <td><img src="docs/media/shot-himeji.jpg" alt="Himeji Castle on its hill among trees"><br><sub>Himeji Castle and its grounds</sub></td>
+    <td><img src="docs/media/shot-tokyo-tower.jpg" alt="Tokyo Tower against the evening sky"><br><sub>Tokyo Tower against the evening sky</sub></td>
+    <td><img src="docs/media/shot-himeji.jpg" alt="The keep and stone walls of Himeji Castle"><br><sub>The keep and stone walls of Himeji Castle</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/shot-evening.jpg" alt="The town at sunset"><br><sub>Evening</sub></td>
-    <td><img src="docs/media/shot-night.jpg" alt="The town at night with lit windows"><br><sub>Night</sub></td>
+    <td><img src="docs/media/shot-evening.jpg" alt="Takanyan by a crossing at dusk"><br><sub>Takanyan by a crossing at dusk</sub></td>
+    <td><img src="docs/media/shot-night.jpg" alt="Streetlights and glowing windows in the sample town at night"><br><sub>Streetlights and glowing windows in the sample town at night</sub></td>
   </tr>
 </table>
 
-The Kamakura, Onomichi, Tokyo Tower and Himeji pictures are built from OpenStreetMap data served by OpenFreeMap (OpenFreeMap © OpenMapTiles, data from OpenStreetMap, © OpenStreetMap contributors); the elevation of Onomichi, Tokyo Tower and Himeji is from GSI Japan elevation tiles, processed (国土地理院 標高タイルを加工). The others show the bundled fictional town.
+The scenes of Kamakurakōkō-mae, Onomichi, Tokyo Tower and Himeji Castle use OpenFreeMap © OpenMapTiles, [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and processed [GSI Japan elevation tiles](https://maps.gsi.go.jp/development/ichiran.html). The other gallery scenes use the bundled fictional town.
 
-- A real map gives building outlines, road centre lines, railways, water and elevation. Nothing more.
+- The map provides building footprints, roads, railways and water. Extra data can supply terrain and building heights where available.
 - Roofs, windows, doors, shop signs, street trees and poles are filled in by preset rules so the town *looks* plausible. It is not a survey of the real place.
 - The town uses no image or model files. Everything except the character you bring is drawn by code.
 
@@ -66,22 +131,24 @@ The Kamakura, Onomichi, Tokyo Tower and Himeji pictures are built from OpenStree
 
 Close up, it is a hand-built 3D street you run through. Pull back, and the same town lies under you like footage from a drone. HakoniwaCity is both at once, so the camera can travel from one to the other **without a cut**: these are single shots, not edits.
 
+These six animated WebP clips were captured in the browser with version 0.3.0.
+
 <table>
   <tr>
-    <td width="50%"><img src="docs/media/loop-crossing.webp" alt="At a level crossing above the sea the gates are down and a train passes at dusk while the character waits"><br><sub>Kamakurakōkō-mae at dusk: the gates come down and the train passes</sub></td>
-    <td width="50%"><img src="docs/media/loop-himeji.webp" alt="The character runs up a path in the castle grounds; the camera rises until Himeji Castle stands over the trees"><br><sub>Himeji: from a path in the grounds up to the castle</sub></td>
+    <td width="50%"><img src="docs/media/loop-crossing.webp" alt="Wait for a train by the sea at Kamakurakōkō-mae"><br><sub>Wait for a train by the sea at Kamakurakōkō-mae</sub></td>
+    <td width="50%"><img src="docs/media/loop-himeji.webp" alt="From the path to the keep of Himeji Castle"><br><sub>From the path to the keep of Himeji Castle</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/loop-tokyo-tower.webp" alt="The character runs down a street towards the legs of Tokyo Tower; the camera draws back until the whole tower stands over the town"><br><sub>Tokyo Tower: from the street to the whole tower</sub></td>
-    <td><img src="docs/media/loop-descent.webp" alt="The camera comes down from high over the sample town to just behind the character standing in a street"><br><sub>And the other way: down from the sky to your character</sub></td>
+    <td><img src="docs/media/loop-tokyo-tower.webp" alt="Run towards Tokyo Tower and pull back to see the whole tower"><br><sub>Run towards Tokyo Tower and pull back to see the whole tower</sub></td>
+    <td><img src="docs/media/loop-descent.webp" alt="Descend from the sky to street level"><br><sub>Descend from the sky to street level</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/loop-run.webp" alt="A cat-eared character in glasses runs up the middle of a street towards the camera and jumps"><br><sub>Your own character, moved by your keys</sub></td>
-    <td><img src="docs/media/loop-night.webp" alt="At night the camera rises from the character until the lit windows and street lamps of the whole town are in view"><br><sub>Night: every window and lamp is part of the town</sub></td>
+    <td><img src="docs/media/loop-run.webp" alt="Run and jump with Takanyan"><br><sub>Run and jump with Takanyan</sub></td>
+    <td><img src="docs/media/loop-night.webp" alt="Rise above the lights of the town at night"><br><sub>Rise above the lights of the town at night</sub></td>
   </tr>
 </table>
 
-The camera paths are scripted for filming. The character is moved by the same keys you use, and nothing is composited: every frame is the program's own output.
+Each animation is a continuous shot captured at 20 fps. Camera moves and train timing are scripted. Takanyan moves using the same keyboard controls as in the game.
 
 ## Bring your own hero — from a single picture
 
@@ -90,17 +157,17 @@ The camera paths are scripted for filming. The character is moved by the same ke
     <td width="52%"><img src="docs/media/loop-run.webp" alt="Takanyan, a cat-eared character in glasses and a black jacket, runs up the middle of a street towards the camera and jumps"></td>
     <td>
       The character in every picture here is <b>Takanyan</b>. She began as <b>one 2D drawing</b>.<br><br>
-      <b><a href="https://github.com/ntakafumi/ImageToPlayable">Image2Playable</a></b> is the companion project that made her: it turns a single picture of a character into a textured, rigged 3D model with <i>idle, walk, jog, run</i> and <i>jump</i>, on Google Colab. No modelling or rigging by hand.<br><br>
+      <a href="https://takafumina.itch.io/image2playable"><b>Image2Playable on itch.io</b></a> turns a front view or four-view sheet into an animated GLB in your browser. A <a href="https://github.com/ntakafumi/ImageToPlayable">Colab edition</a> is also available.<br><br>
       HakoniwaCity is where that character gets a world to run in.
     </td>
   </tr>
 </table>
 
-1. **Make the character.** Open [Image2Playable](https://github.com/ntakafumi/ImageToPlayable), give it one picture, and download the GLB it produces.
-2. **Bring it in.** In HakoniwaCity press **Character GLB** and choose the file. It is read inside your browser and uploaded nowhere.
+1. **Make your character.** In Play, open [Image2Playable](https://takafumina.itch.io/image2playable) in a new tab. Start with one full-body front view or a four-view sheet. Preview the motions and download the animated GLB.
+2. **Return to your town.** Switch back to the HakoniwaCity tab. Choose **Character GLB** or drop the GLB onto the same panel. Your new character takes over at your current position.
 3. **Run.** The town's keys now move your character.
 
-Any GLB works, not only one from Image2Playable, as long as it has animations whose names start with `idle`, `walk`, `run` and `jump`.
+You can also use GLBs made with other tools. HakoniwaCity recognises names such as `Rig|Walking` and `歩行`. For clips named `Action.001` and the like, open **Assign character animations** and choose a clip for idle, walk, run and jump. Loading a file resets the assignments. A model without animation clips can still move and jump in its original pose.
 
 Takanyan's own model file is not part of this repository. Read Image2Playable's licence notes before you publish a character made with it.
 
@@ -110,7 +177,7 @@ If HakoniwaCity is useful to you, a star helps other people find it.
 
 <img src="docs/media/ui-en.jpg" alt="The page: a panel on the left with the place box, the look settings and the play buttons, and the town filling the rest" width="100%">
 
-1. **Get the file.** On GitHub press **Code → Download ZIP** and unpack it. (Or `git clone https://github.com/ntakafumi/hakoniwa-city.git`.)
+1. **Get the file.** On GitHub press **Code → Download ZIP** and unpack it. (Or `git clone --branch release-0.3.0-rc5 --single-branch https://github.com/ntakafumi/hakoniwa-city.git`.)
 2. **Open it.** Double-click `dist/hakoniwa.html`. It opens in your browser; Chrome on a desktop or laptop is the tested one. Nothing is installed and nothing is uploaded.
 3. **See a town first.** Press **Sample (fictional town)**. In a few seconds you are standing in a street.
 4. **Move.** Click the picture once, then use the arrow keys or W A S D, hold **Shift** to run, **Space** to jump. Drag to look round, wheel to zoom.
@@ -123,8 +190,8 @@ If nothing appears or it is slow, see [If it runs slowly](#if-it-runs-slowly). I
 
 | Way | How |
 |---|---|
-| **Colab** | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/ntakafumi/hakoniwa-city/blob/main/colab/HakoniwaCity_Colab.ipynb) Run the cell. Type a place name in `place` to build it straight away. |
-| **In the browser** | <https://ntakafumi.github.io/hakoniwa-city/> once GitHub Pages is enabled (see `docs/PUBLISHING.md`). |
+| **Colab** | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/ntakafumi/hakoniwa-city/blob/release-0.3.0-rc5/colab/HakoniwaCity_Colab.ipynb) Run the cell. Type a place name in `place` to build it straight away. |
+| **In the browser** | [Download RC5](https://github.com/ntakafumi/hakoniwa-city/archive/refs/heads/release-0.3.0-rc5.zip), unzip it and open `dist/hakoniwa.html`. |
 | **For development** | Run `python3 -m http.server 8000` in this folder and open `http://localhost:8000/`. |
 
 The interface is in English and Japanese. It follows your browser language; switch it at the top of the panel or with `?lang=ja`.
@@ -138,7 +205,7 @@ The interface is in English and Japanese. It follows your browser language; swit
 | Jump | Space |
 | Look | Drag to rotate, wheel to zoom |
 
-**Your own character.** Press **Character GLB** and choose a GLB that has animations whose names start with `idle`, `walk`, `run` and `jump` (`Idle_preview`, `Walk`, and so on). Set **Height** before loading (about 1.7 for a person, 0.5 for a cat). The file is read inside your browser and is not uploaded anywhere.
+**Your own character.** Press **Character GLB** and choose your GLB. Set **Height** before loading (about 1.7 for a person, 0.5 for a cat). The file is read inside your browser and is not uploaded anywhere.
 
 ## Make it your town: time, weather, season, look
 
@@ -160,6 +227,8 @@ The page asks the browser for the computer's fast graphics chip, and it measures
 - **A laptop with two graphics chips (Windows).** If that line names Intel or "Radeon(TM) Graphics" although the laptop has a GeForce or Radeon chip, open *Settings → System → Display → Graphics*, add your browser and choose **High performance**, then restart the browser.
 - **A ⚠ after the name** means the browser is drawing without any graphics chip. Turn on *hardware acceleration* in the browser's settings.
 - **Still slow?** Choose a smaller area (300–400 m), turn off reflections on water, and use the *plain* finish.
+
+Since 0.2.0 the streets carry much more (rooms behind shop fronts, balconies, roof tops), so a town is about 1.5 times as heavy as in 0.1.0. What changed is listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## How a map becomes a town
 
@@ -210,7 +279,7 @@ game.setPolicy('roads');
 | Train timetable | Trains start at fixed times, so a town always runs the same. Set `preset.rails.trainStarts = [0, 12, 30]` (seconds, one per train) to choose them |
 | Walkable ground, heights | `world.surface` (`heightAt`, `classAt`, `canWalk`, `solids`) |
 
-To use it without downloading, replace `./src/index.js` with `https://cdn.jsdelivr.net/gh/ntakafumi/hakoniwa-city@main/src/index.js` and the preset path with `https://cdn.jsdelivr.net/gh/ntakafumi/hakoniwa-city@main/presets/japan-city.json`.
+To use it without downloading, replace `./src/index.js` with `https://cdn.jsdelivr.net/gh/ntakafumi/hakoniwa-city@release-0.3.0-rc5/src/index.js` and the preset path with `https://cdn.jsdelivr.net/gh/ntakafumi/hakoniwa-city@release-0.3.0-rc5/presets/japan-city.json`.
 
 The only runtime dependency is [three.js](https://threejs.org/) (r170 or later), loaded from a CDN. There is no build step.
 
@@ -240,7 +309,7 @@ Ready-to-paste prompts are in `prompts/AI_BRUSHUP.md`.
 | D | Real materials (photographic textures) instead of the drawn ones | The program itself |
 
 **Getting the files and the prompts together.** Press **AI kit (ZIP)** in the app. The ZIP holds this town's `scene.json`, the expanded `preset.json`, the prompts for stages A–D, the format documents, and a `START_HERE.md` that says which files go with which stage.
-Stage D edits the program, so the agent also needs the source: download it with **Code → Download ZIP** on GitHub (`https://github.com/ntakafumi/hakoniwa-city/archive/refs/heads/main.zip`) or `git clone https://github.com/ntakafumi/hakoniwa-city.git`. The prompts are inside it too, in `prompts/`.
+Stage D edits the program, so the agent also needs the source: download it with **Code → Download ZIP** on GitHub (`https://github.com/ntakafumi/hakoniwa-city/archive/refs/heads/release-0.3.0-rc5.zip`) or `git clone --branch release-0.3.0-rc5 --single-branch https://github.com/ntakafumi/hakoniwa-city.git`. The prompts are inside it too, in `prompts/`.
 
 ## Landmarks, built by hand
 
@@ -267,6 +336,8 @@ Landmarks are simplified models made from published dimensions, in the same pain
 | `prompts/` | Prompts for AI agents |
 | `docs/` | Scene spec, presets, publishing, style plan |
 | `tests/` | `node tests/smoke.mjs` |
+| `CHANGELOG.md` | What changed in each version |
+| `THIRD_PARTY_FONTS.md` | The typefaces of the signs and their license |
 
 Source comments are currently written in Japanese.
 
@@ -275,7 +346,7 @@ Source comments are currently written in Japanese.
 - Real window and door positions and real roof shapes are not reproduced.
 - Elevated roads for cars and tunnels are not drawn. Road bridges are built only where a road crosses water. Footbridges and pedestrian decks over tracks and roads are built.
 - Railways: tracks on the ground and long viaducts are drawn, with level crossings, station platforms and a running train. Underground lines are left out. Stations are simple platforms placed from the map's station mark, with a gate and, on a viaduct, stairs; real station buildings and track layouts are not reproduced.
-- Stairs are walked as slopes. You cannot enter buildings: a deck that goes into a building ends at a doorway.
+- Stairs are walked as slopes. You cannot enter buildings: shop fronts and lobbies are rooms you can look into from the street, not walk into, and a deck that goes into a building ends at a doorway.
 - Beyond the edge of the square the ground carries on as plain land or sea and fades into haze. Nothing out there is from the map.
 - The square is 100–1000 m on a side. Larger squares are heavier.
 - Tested on desktop Chrome.
@@ -284,6 +355,7 @@ Source comments are currently written in Japanese.
 
 - **This program** is released under the [MIT License](LICENSE). You may use, copy, modify, publish and sell it, including in commercial products, as long as the copyright and license notice stay with it. It comes with no warranty.
 - **Third-party software**: three.js (MIT), loaded at run time and not bundled.
+- **Lettering of the signs**: five typefaces under the SIL Open Font License 1.1, cut down and bundled in the program ([THIRD_PARTY_FONTS.md](THIRD_PARTY_FONTS.md)).
 - **Pictures, videos and the lettering** in `docs/media/` and `docs/logo/` are the author's, made with this program. The lettering, and the pictures and videos as views of the town, are released with the program under the MIT License; those of real places are built from the map data credited beside them and keep those credits.
 - **Takanyan is not under the MIT License.** The cat-eared character who appears in the pictures and videos is the author's own character, © Takafumi Nakanishi, all rights reserved. You may share those pictures and videos unchanged to show or write about HakoniwaCity. You may not cut the character out, redraw, trace or remodel her, use her in your own work or products, or use the pictures to train a model of her. Her 3D model is not in this repository.
 - **Names of places and landmarks** (Tokyo Tower, Himeji Castle and so on) say what is drawn. The models are simplified, made from published dimensions; there is no connection with, or endorsement by, their owners or operators.
