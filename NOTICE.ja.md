@@ -1,5 +1,7 @@
 # 権利・第三者の部品・データの出典(NOTICE)
 
+任意で読み込む[建物、航空写真、点群の提供元と利用条件](docs/REGIONAL.ja.md)も確認してください。
+
 [English](NOTICE.md) | **日本語**
 
 このリポジトリにあるのは「**ソフトウェア**」と、少しの「**サンプルデータ**」です。これを使って作った箱庭は3つめの「**あなたの成果物**」で、もとにした地図データの条件がかかります。この文書は3つすべてを扱います。
@@ -27,11 +29,12 @@ Copyright © 2026 Takafumi Nakanishi
 | 対象 | 権利者・ライセンス |
 |---|---|
 | `src/` `tools/` `tests/` `index.html` `colab/` `examples/minimal.html` `dist/` のプログラム | © 2026 Takafumi Nakanishi、MIT |
-| `src/style/`(画面の仕上げ、空、追従カメラ) | 同じ作者の『TakaBounce Campus 3D』v8 から移したもの。© 2026 Takafumi Nakanishi、MIT |
+| `src/style/`(画面の仕上げ、空、追従カメラの元コード) | 同じ作者の『TakaBounce Campus 3D』v8 から移したもの。© 2026 Takafumi Nakanishi、MIT |
 | `presets/` のプリセット、`docs/` `prompts/` の文書 | 同上(MIT) |
 | `examples/demo-town/` | `tools/make-demo.mjs` が作る架空のデータ。実在の地図データを含まない。MIT |
-| 建物・屋根・看板・木・車・小物の見た目 | すべてプログラムが描く(Canvas 2D と three.js の基本図形)。写真、外部のテクスチャ画像、外部の3Dモデルは使っていない |
-| 看板の文字 | 「喫茶」「書店」などの一般名詞。実在の店名・商標は入れていない |
+| 建物・屋根・看板・木・車・小物の形状 | Canvas 2D と three.js で生成 |
+| 「リアル」の路面と外壁（`src/style/scans.js`、`dist/` に収録） | Poly Haven の [Asphalt 02](https://polyhaven.com/a/asphalt_02) / [Rough Plaster 03](https://polyhaven.com/a/rough_plaster_03)（[CC0](https://polyhaven.com/license)）の色と法線の画像を WebP に圧縮して使用 |
+| 看板の文字 | 「地図の店名を表示」がオンのときは、地図データから建物に対応づけた店名を表示します。書体、配色、外観や陳列は自動生成したもので、実店舗の営業状況や商品を示すものではありません。表示をオフにしても、保存する地図データやシーンには店名が残る場合があります。 |
 | `docs/logo/` の題字(`tools/brand/make_logo.py` で作成。文字はすべて線で描いており、フォントは使っていない) | © 2026 Takafumi Nakanishi、MIT |
 | `docs/media/` の画像・動画(町の眺めとして) | © 2026 Takafumi Nakanishi。このプログラムで作成、MIT。実在の場所の物は 4 章のデータから作っており、その出典表示が付く |
 | それらの画像・動画に登場する**キャラクター「たかにゃん」** | © Takafumi Nakanishi、すべての権利を留保。**MIT License の対象外。** HakoniwaCity の紹介のために画像・動画をそのまま共有することはできる。キャラクターを切り抜く、描き直す、なぞる、モデルに起こす、ほかの作品や商品に使う、このキャラクターの学習に使うことはできない |
@@ -48,7 +51,9 @@ Copyright © 2026 Takafumi Nakanishi
 | MurmurHash3 の仕上げ手順(Austin Appleby) | パブリックドメイン | `src/style/stable-hash.mjs` で、シェーダーの再現できる乱数に使っている |
 | GitHub Actions の `actions/checkout` `actions/setup-node` | MIT | `.github/` のテストだけで使う。プログラムの一部ではない |
 
-ほかに依存しているものはありません。npm のパッケージは入れておらず、フォントも同梱していません(看板は見る人の端末にあるフォントで描きます)。
+| 看板の字のための 5 つの書体: Yuji Syuku、Dela Gothic One、M PLUS Rounded 1c、Kaisei Decol、Potta One | SIL Open Font License 1.1、© 各プロジェクトの作者(`THIRD_PARTY_FONTS.md` に一覧) | `src/fonts.js` と `dist/hakoniwa.html` に**同梱**。町が書く字だけに切りつめ、名前を変えてあります(HK Brush、HK Heavy、HK Round、HK Retro、HK Pop)。MIT ライセンスの対象ではありません |
+
+ほかに依存しているものはありません。npm のパッケージは入れていません。
 
 ## 4. 実行時に使うデータとサービス
 
@@ -60,7 +65,7 @@ Copyright © 2026 Takafumi Nakanishi
 | ベクトルタイルの配信と形式 | [OpenFreeMap](https://openfreemap.org/tos/) ([source](https://github.com/hyperknot/openfreemap)) / OpenMapTiles | 無保証の無料サービス。自動的な大量取得は不可。表示は「OpenFreeMap © OpenMapTiles」 |
 | 地名検索 | [Nominatim](https://operations.osmfoundation.org/policies/nominatim/)(OSMF の公開サーバー) | 利用ポリシーあり(1秒1回まで、一括検索や自動補完に使わない)。授業などで同時に使う場合は座標で指定する |
 | 標高(日本国内) | [国土地理院 標高タイル](https://maps.gsi.go.jp/development/ichiran.html) | 出典の明示が必要。加工した場合はその旨も書く。表示は「GSI Japan elevation tiles, processed / 国土地理院 標高タイルを加工」 |
-| 標高(国外) | [Open-Meteo](https://open-meteo.com/en/terms) / Copernicus DEM | 無料 API は非商用のみ、データは CC BY 4.0。画面のチェックを外すと使わない |
+| 標高(国外) | [Open-Meteo](https://open-meteo.com/en/terms) / Copernicus DEM | 無料 API は非商用のみ、データは CC BY 4.0。初期設定では使用しない |
 
 ## 5. 実在の場所から作った箱庭を公開するとき
 

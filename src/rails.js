@@ -24,7 +24,10 @@ export function buildRails(scene, preset, surface) {
   const tracks = [];
   const makeTrack = ({ road, elevated }, pts) => {
     let ys, lift = null;
-    if (!elevated) ys = pts.map(([x, z]) => surface.groundAt(x, z, null));
+    // A track on the ground lies on the ground, or on the deck of a bridge over water where it crosses one. It does not climb onto a pedestrian
+    // deck, a station passage or a platform that passes over it (they are decks too, and groundAt answers with the topmost one: the sleepers and
+    // rails used to be drawn up on the footbridge).
+    if (!elevated) ys = pts.map(([x, z]) => { const id = surface.deck.at(x, z), d = id ? surface.decks[id - 1] : null; return d && !d.deck && !d.added ? surface.groundAt(x, z, null) : surface.heightAt(x, z); });
     else {                                                               // Viaduct: the deck sits on a smoothed terrain height. An end inside the map becomes a ramp down to the track on the ground
       const raw = pts.map(([x, z]) => (surface.originalAt || surface.heightAt)(x, z)), n = pts.length, W = 20, sum = [0];
       for (const v of raw) sum.push(sum[sum.length - 1] + v);

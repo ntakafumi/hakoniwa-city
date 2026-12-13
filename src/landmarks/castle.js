@@ -1,3 +1,4 @@
+import { C as groundClass } from '../surface.js';
 // kind 'castle-keep': the keep (tenshu) of a Japanese castle, built piece by piece the way the real ones are put together.
 //
 //   stone base   a wall of big fitted stones that leans in on a curve, flatter at the foot and nearly upright at the top (the "fan slope"),
@@ -59,7 +60,10 @@ export function moatWalls(tools, cx, cz, radius, key) {
         batch.quad(key, p.t, q.t, q.b, p.b, [p.s / 2.6, 0, (p.s + 3) / 2.6, (p.len + q.len) / 2 / 2.6]); batch.quad(key, p.c, q.c, q.t, p.t, [p.s / 2.6, 0, (p.s + 3) / 2.6, 1.2]); built++;
         // along the head of the wall, the plastered wall of the bailey: a footing of stone, white plaster with a loophole here and there, a coping of tiles
         { const back = 0.9, A = [p.t[0] + (p.c[0] - p.t[0]) / 4.2 * back, p.t[2] + (p.c[2] - p.t[2]) / 4.2 * back], B = [q.t[0] + (q.c[0] - q.t[0]) / 4.2 * back, q.t[2] + (q.c[2] - q.t[2]) / 4.2 * back], L = Math.hypot(B[0] - A[0], B[1] - A[1]);
-          if (L > 0.3) { const dx = (B[0] - A[0]) / L, dz = (B[1] - A[1]) / L, ox = -dz, oz = dx, mx = (A[0] + B[0]) / 2, mz = (A[1] + B[1]) / 2, y = Math.max(p.t[1], q.t[1]), h = L / 2 + 0.06, tile = 'r|kawara|#6f7072';
+          // Keep the bank continuous but stop the plaster wall and its
+          // collider wherever a mapped building stands on the bank.
+          const blocked=[0,.25,.5,.75,1].some(f=>surface.classAt(lerp(A[0],B[0],f),lerp(A[1],B[1],f))===groundClass.BUILDING);
+          if (L > 0.3 && !blocked) { const dx = (B[0] - A[0]) / L, dz = (B[1] - A[1]) / L, ox = -dz, oz = dx, mx = (A[0] + B[0]) / 2, mz = (A[1] + B[1]) / 2, y = Math.max(p.t[1], q.t[1]), h = L / 2 + 0.06, tile = 'r|kawara|#6f7072';
             batch.box(key, mx, y + 0.22, mz, dx, dz, h, 0.22, 0.4); batch.box('p|#f3f1ea', mx, y + 1.08, mz, dx, dz, h, 0.64, 0.27);
             for (const sd of [-1, 1]) batch.quad(tile, [A[0], y + 2.02, A[1]], [B[0], y + 2.02, B[1]], [B[0] + ox * sd * 0.62, y + 1.66, B[1] + oz * sd * 0.62], [A[0] + ox * sd * 0.62, y + 1.66, A[1] + oz * sd * 0.62], [0, 0, L / 1.2, 0.6]);
             batch.box('c|#55585b', mx, y + 2.04, mz, dx, dz, h, 0.07, 0.09); batch.box('c|#e4e1d8', mx, y + 1.68, mz, dx, dz, h, 0.05, 0.6);
@@ -99,7 +103,14 @@ export function grounds(m, tools, cx, cz, colours, done = new Set()) {
     if (!best || best.d > 6) continue;
     if (info.some(q => !(q.b.height > 14) && Math.hypot(q.x - best.x, q.z - best.z) < Math.max(4, q.o.short * 0.6))) continue;                       // the map already draws a building for this gate (it is built as a turret)
     gate(tools, colours, best, best.width > 3.2); }
-  if (m.precinct) for (const q of info) { if (done.has(q) || tools.taken?.has(q.i) || Math.hypot(q.x - cx, q.z - cz) > m.precinct) continue; replace(q);
+  if (m.precinct) for (const q of info) { if (done.has(q) || tools.taken?.has(q.i)) continue;
+    // At a palace boundary a partial footprint can straddle the last hall.
+    // Avoid inventing apartments on these small, unlabelled extensions.
+    if (Math.hypot(q.x-cx,q.z-cz)>m.precinct) {
+      if (m.kind!=='castle-grounds' || q.b.known!==false || q.b.trade || q.o.long>30 ||
+          !q.b.rings[0].some(([x,z])=>Math.hypot(x-cx,z-cz)<=m.precinct)) continue;
+    }
+    replace(q);
     const L = q.o.long, W = q.o.short; if (W < 2.6 || L < 3.5) continue;
     // a building the way runs through is a gatehouse: a turret laid across two blocks of stone wall, with the doorway beneath
     let through = null; for (const r of [...(tools.scene.roads || []), ...(tools.scene.passages || [])]) { if (r.kind === 'rail') continue; for (let i = 0; i + 1 < r.points.length && !through; i++) { const [ax, az] = r.points[i], [bx, bz] = r.points[i + 1], len = Math.hypot(bx - ax, bz - az) || 1;
@@ -193,6 +204,10 @@ export function keep(m, tools, F) {
     sbox(darkC, k, a, o + 0.03, h, ww / 2, wh / 2, 0.05);
     sbox(frame, k, a, o + 0.07, h + wh / 2 + 0.06, ww / 2 + 0.1, 0.06, 0.07); sbox(frame, k, a, o + 0.07, h - wh / 2 - 0.06, ww / 2 + 0.1, 0.06, 0.07);
     for (const s of [-1, 1]) sbox(frame, k, a + s * (ww / 2 + 0.05), o + 0.07, h, 0.05, wh / 2, 0.07);
+    if(tools.detailed){
+      sbox(frame,k,a,o+.126,h-wh/2-.022,ww/2+.125,.034,.085);
+      sbox(darkC,k,a,o+.092,h+wh/2-.021,ww/2,.016,.028);
+    }
     const n = Math.max(3, Math.round(ww / 0.26)); for (let i = 1; i < n; i++) sbox(bars, k, a - ww / 2 + ww * i / n, o + 0.085, h, 0.04, wh / 2, 0.035);
   };
   // A flat shape on side k: a fan of triangles round (a, h), through the points [across, up]; drawn to be seen from either side.

@@ -9,7 +9,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..'), problems = [],
 const run = (...args) => execFileSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
 // Every source file must at least parse. (The tests do not load the modules that need a browser, so a slip in one of those used to pass unnoticed.)
 for (const name of readdirSync(join(root, 'src')).filter(n => n.endsWith('.js'))) { try { execFileSync(process.execPath, ['--check', join(root, 'src', name)], { stdio: 'pipe' }); } catch (error) { problems.push(`src/${name} does not parse: ` + String(error.stderr || error.message).trim().split('\n').slice(0, 4).join(' ')); } }
-try { run('tests/smoke.mjs'); notes.push('Tests: passed'); } catch (error) { problems.push('Tests failed: ' + (error.stdout || error.message).trim().split('\n').pop()); }
+try { run('tests/smoke.mjs'); run('tests/shop-context.mjs'); run('tests/regional.mjs'); notes.push('Tests: passed'); } catch (error) { problems.push('Tests failed: ' + (error.stdout || error.message).trim().split('\n').pop()); }
 
 const before = existsSync(join(root, 'dist/hakoniwa.html')) ? readFileSync(join(root, 'dist/hakoniwa.html'), 'utf8') : '';
 run('tools/build-single.mjs');
@@ -30,6 +30,13 @@ const files = [];
   }
 })(root);
 for (const [path, size] of files) {
+  // Images and videos in docs are intentional. Never ship a playable character.
+  if (/\.(?:glb|gltf|vrm)$/i.test(path)) problems.push(path + ' contains a model');
+  if (/\.(?:html?|m?js|json|ipynb)$/i.test(path)) {
+    const content=readFileSync(join(root,path),'utf8');
+    if (/Z2xURgIAAA[A-Za-z0-9+/]{16}|data:model\/gltf-(?:binary|json)\s*;base64,/i.test(content))
+      problems.push(path + ' embeds a glTF asset');
+  }
   if (size > (path.startsWith('docs/media/') ? 16 : 5) * 1024 * 1024) problems.push(`${path} is too large (${(size / 1048576).toFixed(1)} MB)`);
   if (/\.(json)$/.test(path) && !path.startsWith('presets/') && path !== 'package.json') {
     const text = readFileSync(join(root, path), 'utf8');

@@ -72,8 +72,9 @@ void main() {
 const FRAGMENT = /* glsl */`
 precision highp float;
 varying vec3 vDirection;
+uniform float clearAir, naturalSky;
 uniform vec3 topColor, horizonColor, groundColor, cloudColor, sunColor, sunDirection;
-uniform float cover, sunPower, stars, time, cloudRun, highCloud;
+uniform float cover, sunPower, stars, time, cloudRun, highCloud, duskScatter;
 ${CLOUD_GLSL}
 ${stableHash2('hash')}
 float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -83,10 +84,29 @@ void main() {
   vec3 d = normalize(vDirection);
   float h = max(d.y, 0.0);
   vec3 color = mix(horizonColor, topColor, pow(h, 0.38));
-  color = mix(color, groundColor, smoothstep(0.0, -0.12, d.y));
+  // A shallow haze layer at street level, saturated blue above the roofs.
+  float clarity = clearAir * (1.0-exp(-6.0*h));
+  color = mix(color, mix(vec3(.044,.369,.842),vec3(.014,.156,.565),sqrt(h)), clarity);
+  color = mix(color, groundColor, 1.0-smoothstep(-0.12, 0.0, d.y));
   // The sun: its disc and the glow around it.
   float s = max(dot(d, normalize(sunDirection)), 0.0);
-  if (stars < 0.5) color += sunColor * sunPower * (pow(s, 900.0) * 1.6 + pow(s, 24.0) * 0.16 + pow(s, 4.0) * 0.06);
+  if(duskScatter>0.){
+    float low=1.-smoothstep(.18,.74,sunDirection.y);
+    float haze=exp(-max(d.y,0.)*3.6)*smoothstep(-.08,.04,d.y);
+    color=mix(color,vec3(.079,.176,.365),low*.47*(1.-s*s));
+    color+=sunColor*vec3(.68,.29,.09)*haze*pow(s,5.)*low;
+  }
+  // The anti-solar sky is cooler than the low western horizon.
+  float twilight=naturalSky*duskScatter*(1.-smoothstep(.12,.62,sunDirection.y));
+  if(twilight>.0){
+    float toward=smoothstep(-.8,1.,dot(normalize(vec3(d.x,.001,d.z)),normalize(vec3(sunDirection.x,.001,sunDirection.z))));
+    vec3 upper=mix(vec3(.028,.084,.232),vec3(.087,.133,.336),toward);
+    vec3 belt=mix(vec3(.28,.185,.285),vec3(.86,.31,.25),toward);
+    vec3 lower=mix(vec3(.54,.405,.475),vec3(1.78,.69,.27),toward);
+    vec3 gradient=mix(mix(lower,belt,smoothstep(.0,.17,h)),upper,smoothstep(.08,.49,h));
+    color=mix(color,gradient+vec3(1.3,.55,.21)*pow(s,22.),twilight*.83*smoothstep(-.035,.04,d.y));
+  }
+  if (stars <= 0.0) color += sunColor * sunPower * (pow(s, 900.0) * 1.6 + pow(s, 24.0) * 0.16 + pow(s, 4.0) * 0.06);
   else if (d.y > 0.0) {
     // v8.42: the night sky. v7 had a scatter of stars and, for a moon, the sun's small glare. Now: the Milky Way as a pale
     // band of dust and small stars across the sky; a real moon — a disc with its seas and a soft limb, a glow about it and a
@@ -100,7 +120,7 @@ void main() {
     vec2 fine = floor(g * 210.0); float small = step(0.994 - band * 0.035, hash(fine + 17.0)) * smoothstep(0.4, 0.0, length(fract(g * 210.0) - 0.5));
     color += vec3(0.82, 0.88, 1.0) * small * (0.35 + 0.25 * sin(time * 3.1 + hash(fine) * 50.0)) * up.x * stars;
     { float every = 13.0, slot = floor(time / every), u = fract(time / every) * every / 0.95;                 // a shooting star: in about six of every ten 13-second spells, for under a second
-      if (u < 1.0 && hash(vec2(slot, 7.3)) < 0.6) {
+      if (stars>.28 && u < 1.0 && hash(vec2(slot, 7.3)) < 0.6) {
         vec2 from = (vec2(hash(vec2(slot, 1.1)), hash(vec2(slot, 2.2))) - 0.5) * vec2(3.4, 3.0);
         float heading = mix(-2.6, -0.55, hash(vec2(slot, 3.3))); vec2 v = vec2(cos(heading), sin(heading));
         vec2 rel = g - (from + v * 0.85 * u); float along = dot(rel, -v), across = length(rel + v * along), tail = 0.32 * sin(u * 3.1416);
@@ -126,6 +146,26 @@ void main() {
     float shade = mix(1.0, 0.70, smoothstep(0.42, 0.92, cfBody(p * 0.9 + vec2(0.07, 0.1))) * cover);   // darker bellies under thick cloud
     float rim = smoothstep(0.0, 0.5, density) * (1.0 - smoothstep(0.5, 1.0, density));                   // the bright edge of a cloud against the sun
     vec3 lit = cloudColor * shade + sunColor * sunPower * (pow(s, 6.0) * 0.25 + rim * pow(s, 3.0) * 0.18);
+    lit*=mix(vec3(1.),mix(vec3(.56,.49,.55),vec3(1.36,.84,.52),rim*pow(s,2.)*.87+.31*s),duskScatter);
+    if(naturalSky>.5){
+      // Estimate the illuminated side of each cloud from the optical depth
+      // toward the sun. The high layer keeps its independent wind speed.
+      float edgeNoise=cfNoise(p*17.7+detail);
+      float mass=body*.72+detail*.24+edgeNoise*.04;
+      float thick=smoothstep(.966-cover,1.195-cover,mass);
+      float ahead=cfBody(p*.9+sunDirection.xz*.18);
+      float facing=smoothstep(-.087,.137,body-ahead);
+      float edge=4.*thick*(1.-thick);
+      vec3 underside=mix(cloudColor*vec3(.46,.54,.67),vec3(.155,.105,.174),twilight);
+      vec3 cap=mix(cloudColor*1.14,vec3(1.24,.445,.26),twilight);
+      float silver=pow(s,6.)*(.19+.83*edge);
+      vec3 bank=mix(underside,cap,clamp(facing*.67+.23*detail+edge*.17,0.,1.));
+      bank+=silver*sunColor*(.44+twilight);
+      bank+=edge*twilight*vec3(.41,.143,.047)*(.26+.74*s);
+      if(stars<=0.) lit=mix(lit,bank,.81);
+      else lit*=.52+.57*facing+.19*edge;
+      density=mix(density,thick,.94);
+    }
     color = mix(color, lit, density * fade * 0.94);
   }
   gl_FragColor = vec4(color, 1.0);
@@ -133,11 +173,21 @@ void main() {
 
 function uniformsFor(weather, sunDirection, tint) {
   let s = SKY[weather] || SKY.sunny; const c = hex => new T.Color(hex);
+  if (weather === 'night' && tint?.urban) {
+    const amount=tint.urban;
+    s={...s,stars:1-.986*amount,horizon:c(s.horizon).lerp(c('#625253'),amount*.63),top:c(s.top).lerp(c('#191d2c'),amount)};
+  }
   if (weather === 'sunny' && tint) s = { ...s, top: tint.top ?? s.top, horizon: tint.horizon ?? s.horizon, ground: tint.ground ?? s.ground, cloud: tint.cloud ?? s.cloud, sunPower: tint.sunPower ?? s.sunPower, sun: tint.sunPower ? [1.0, 0.72, 0.45] : s.sun };      // morning and evening skies
+  if(weather==='sunny' && tint?.clearDay && !tint.sunPower && tint.cover<.52){
+    s={...s,top:'#366eac',horizon:'#e6eff5'};
+  }
   return {
+    naturalSky:{value:tint?.natural ? 1 : 0},
+    duskScatter:{value:weather==='sunny' && tint?.clearDay && tint.sunPower ? 1 : 0},
+    clearAir: { value: weather === 'sunny' && tint?.clearDay && !tint.sunPower && tint.cover < .52 ? .92 : 0 },
     topColor: { value: c(s.top) }, horizonColor: { value: c(s.horizon) }, groundColor: { value: c(s.ground) }, cloudColor: { value: c(s.cloud) },
     sunColor: { value: new T.Color().fromArray(s.sun) }, sunDirection: { value: sunDirection.clone().normalize() },
-    cover: { value: tint?.cover ?? CLOUDS.cover[weather] ?? s.cover }, sunPower: { value: s.sunPower }, stars: { value: s.stars }, time: WIND.time, cloudRun: WIND.run, highCloud: { value: CLOUDS.high[weather] ?? 0 },
+    cover: { value: tint?.cover ?? CLOUDS.cover[weather] ?? s.cover }, sunPower: { value: s.sunPower }, stars: { value: s.stars }, time: WIND.time, cloudRun: WIND.run, highCloud: { value: tint?.high ?? CLOUDS.high[weather] ?? 0 },
   };
 }
 

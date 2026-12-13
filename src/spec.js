@@ -1,6 +1,10 @@
+import { prepareRegion } from './regional.js';
+import { matchBuildings } from './mapped-buildings.js';
 // Makes a "scene spec v2" from raw map data and a preset.
 // The scene spec is the town's blueprint as JSON. Every decision is written out in it, so a person or an AI can edit it by hand.
 // Depends on neither the DOM nor three.js.
+import { shopName } from './shop-signs.js';
+import { mappedTrade } from './trades.js';
 import { listLandmarks, placeOf } from './landmarks.js';
 import { polygonArea, centroid, orientedBox, pointInPolygon, distToPolyline, distToSegment, hash2, walkPolyline, polylineLength, Grid, fillPolygon } from './geo.js';
 
@@ -8,6 +12,7 @@ export const SCENE_FORMAT = 'hakoniwa-scene-v2';
 
 // --- Roads -------------------------------------------------------------------
 function buildRoads(raw, preset) {
+  const busWays=(raw.osm?.ways||[]).filter(w=>w.busOnly&&!w.layer&&!w.bridge&&w.points?.length>=2);
   // A great bridge that a landmark builds (a suspension bridge, high over the water) takes the roads and railway the map draws along it: left in,
   // they would be laid at the water's level under it.
   const spans = listLandmarks().filter(m => m.kind === 'suspension-bridge' && m.towers).map(m => { const a = placeOf(raw, ...m.towers[0]), b = placeOf(raw, ...m.towers[1]); return a && b && Math.max(Math.abs(a[0]), Math.abs(a[1]), Math.abs(b[0]), Math.abs(b[1])) < raw.size / 2 ? { a, b } : null; }).filter(Boolean);
@@ -24,7 +29,19 @@ function buildRoads(raw, preset) {
     if (r.layer > 0 && r.brunnel !== 'bridge' && (kind === 'footpath' || kind === 'steps' || kind === 'promenade')) continue;   // a walkway on an upper level (a deck, a floor inside a building) is not on the ground either
     let style = preset.roads[kind], width = style.width;
     if (kind === 'alley' && (r.service === 'parking_aisle' || r.service === 'driveway')) width = Math.min(width, 2.8);
-    roads.push({ points: r.points, kind, width, sidewalk: style.sidewalk, bridge: r.brunnel === 'bridge', oneway: Boolean(r.oneway), ...(r.subclass === 'tram' ? { tram: true } : {}) });   // a tramway runs in the street: rails set flush in the road, no ballast, no crossing gates
+    // Match the whole local segment, never a crossing road. Vector tiles
+    // may reverse the point order or clip a way at a tile boundary.
+    const bay=(r.class==='service'||r.class==='minor')&&r.brunnel!=='bridge'&&
+      busWays.find(w=>r.points.every(([x,z])=>distToPolyline(x,z,w.points)<1.25));
+    let busDirection=0;
+    if(bay){
+      width=Math.max(width,4.8);
+      const [x,z]=r.points[0],[u,v]=r.points.at(-1);
+      const [a,b]=bay.points[0],[c,d]=bay.points.at(-1);
+      const dot=(u-x)*(c-a)+(v-z)*(d-b);
+      if(bay.oneway&&dot)busDirection=Math.sign(dot)*bay.oneway;
+    }
+    roads.push({ points: r.points, kind, width, ...(bay?{busOnly:true,busDirection}:{}), sidewalk: style.sidewalk, bridge: r.brunnel === 'bridge', oneway: Boolean(r.oneway), ...(r.subclass === 'tram' ? { tram: true } : {}) });   // a tramway runs in the street: rails set flush in the road, no ballast, no crossing gates
   }
   return roads;
 }
@@ -145,7 +162,12 @@ function buildBuildings(raw, preset, roads, zones) {
     }
   });
   const order = Object.fromEntries(Object.entries(preset.roads).map(([k, v]) => [k, v.order]));
+  const records = new Map((raw.osm?.buildingDetails || []).map(r=>[r.id,r]));
+  for (const record of raw.localBuildingDetails || []) records.set(record.id,record);
+  const matched = matchBuildings(raw.buildings,[...records.values()]);
   const buildings = raw.buildings.map(b => {
+    const mapped = matched.get(b);
+    if (mapped?.height && b.heightSource!=='plateau') b = {...b,height:mapped.height,heightSource:'osm'};
     const ring = b.rings[0], [cx, cz] = centroid(ring), box = orientedBox(ring), area = polygonArea(b.rings);
     // the nearby road of the highest rank is the road the building faces
     let road = '', roadDist = Infinity, front = null;
@@ -166,19 +188,27 @@ function buildBuildings(raw, preset, roads, zones) {
     }
     const f = { area, height: b.height, width: box.short, aspect: box.short ? box.long / box.short : 1, road, roadDist, poi: new Set(), poiSubclass: new Set(), zone: '' };
     for (const z of zones) if (pointInPolygon(cx, cz, z.rings)) { f.zone = z.kind; break; }
-    return { b, f, cx, cz, box, front };
+    return { b, f, cx, cz, box, front, mapped };
   });
   // tie each POI to its nearest building
-  for (const poi of raw.pois) {
-    const group = poi.subclass === 'artwork' ? null : groupOf[poi.class];        // a statue or a monument in the open is not a gallery, and makes no shop of the building beside it
+  for (const poi of [...raw.pois, ...(raw.osm?.businesses || [])]) {
+    const trade = [poi.subclass, poi.class].find(key => key && mappedTrade(key));
+    const group = poi.subclass === 'artwork' ? null : trade ? 'shop' : groupOf[poi.class];        // a statue or a monument in the open is not a gallery, and makes no shop of the building beside it
     if (!group) continue;
-    let best = null, bestD = 7;
+    let best = null, bestD = 7, inside = 0;
     for (const item of buildings) {
       if (Math.abs(item.cx - poi.x) > item.box.long / 2 + 8 || Math.abs(item.cz - poi.z) > item.box.long / 2 + 8) continue;
       let d = Infinity;
       if (pointInPolygon(poi.x, poi.z, item.b.rings)) d = 0;
       else { const ring = item.b.rings[0]; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) d = Math.min(d, distToSegment(poi.x, poi.z, ring[j][0], ring[j][1], ring[i][0], ring[i][1])); }
+      if (d === 0) inside++;
       if (d < bestD) { bestD = d; best = item; }
+    }
+    if (best && trade && bestD <= 3) {
+      const score = (bestD === 0 ? 100 : 0) + (poi.ground ? 30 : 0) + (poi.source === 'osm' ? 10 : 0) - bestD;
+      const matches = best.f.businesses ||= [];
+      const name = inside === 1 && poi.x != null && poi.z != null ? shopName(poi.name) : '';
+      matches.push({ trade, score, name, osmId:poi.osmId, source:poi.source === 'osm' ? 'osm' : 'tile', distance:bestD });
     }
     if (best) { best.f.poi.add(group); if (poi.subclass) best.f.poiSubclass.add(poi.subclass); }
   }
@@ -218,12 +248,46 @@ function buildBuildings(raw, preset, roads, zones) {
       if (!item.f.poi.size && (item.f.area >= 250 || round.filter(q => Math.hypot(item.cx - q.cx, item.cz - q.cz) <= 55).length >= 2)) { item.f.poi.add('worship'); for (const sub of round[0].f.poiSubclass) item.f.poiSubclass.add(sub); } } }
   for (const q of buildings) q.big = q.f.area > 420 || (q.b.height ?? 0) > 14;
   const urban = (x, z) => { let bigArea = 0, smallArea = 0; for (const q of buildings) { if (Math.abs(q.cx - x) > 75 || Math.abs(q.cz - z) > 75) continue; const d = Math.hypot(q.cx - x, q.cz - z); if (d < 0.5 || d > 75) continue; if (q.big) bigArea += q.f.area; else smallArea += q.f.area; } return bigArea > 1800 && bigArea > smallArea * 1.6; };
-  return buildings.map(({ b, f, cx, cz, front }) => {
+  // Only count mapped businesses, never our own guesses. Multiple POIs in one mall count once.
+  const shops = buildings.filter(q => q.f.poi.has('shop'));
+  const stations = [...(raw.osm?.nodes || []).filter(n => ['station', 'station_entrance'].includes(n.kind)),
+    ...raw.pois.filter(p => ['railway_station', 'subway_entrance', 'train_station'].includes(p.class) ||
+      (p.class === 'railway' && ['station', 'subway', 'halt'].includes(p.subclass)))];
+  const commercialZones = zones.filter(z => z.kind === 'commercial');
+  function shopContext(f, x, z, front) {
+    if (f.precinct || f.poi.size || ['public', 'industrial'].includes(f.zone)) return '';
+    if (f.zone === 'commercial' || commercialZones.some(a => pointInPolygon(x, z, a.rings))) return 'commercial-zone';
+    if (front == null || f.roadDist > 8 || f.road === 'steps') return '';
+    const atStation = stations.some(n => Math.hypot(n.x - x, n.z - z) <= 105);
+    let nearby = 0, along = 0;
+    for (const q of shops) {
+      const d = Math.hypot(q.cx - x, q.cz - z);
+      if (d > 48) continue;
+      nearby++;
+      if (q.front === front && q.f.roadDist <= 8 && d <= 35) along++;
+    }
+    if (atStation && (along || (nearby >= 2 && f.zone !== 'residential'))) return 'station-shops';
+    if (along >= 2 || (nearby >= 4 && f.zone !== 'residential' && along)) return 'shopping-street';
+    return '';
+  }
+  return buildings.map(({ b, f, cx, cz, front, mapped }) => {
     const rule = preset.classify.find(r => matches(r.when, f)) || { kind: 'house' };
     // A detached house with a pitched roof does not stand among office blocks. Where most of the built ground nearby belongs to large or tall
     // buildings, a small plot holds a small commercial building instead (a narrow shop or office with a flat roof).
-    let kind = rule.kind;
-    if (kind === 'house' && preset.kinds.shop && urban(cx, cz)) kind = f.area > 160 && preset.kinds.office ? 'office' : 'shop';
+    const explicitKind = preset.kinds[mapped?.kind] && !(f.businesses?.length && ['house','townhouse'].includes(mapped.kind)) ? mapped.kind : null;
+    let kind = explicitKind || rule.kind;
+    if (!explicitKind && kind === 'shed' && mapped?.levels >= 3) {
+      if (f.businesses?.length && preset.kinds.shop) kind='shop';
+      else if (preset.kinds.office && ['commercial','retail'].includes(f.zone)) kind='office';
+      else if (preset.kinds.apartment) kind='apartment';
+    }
+    let context = '';
+    if (!explicitKind && (kind === 'house' || kind === 'townhouse') && preset.kinds.shop && !f.precinct && !f.poi.size &&
+        !['public', 'industrial'].includes(f.zone)) {
+      context = shopContext(f, cx, cz, front);
+      if (!context && urban(cx, cz)) context = 'urban-block';
+      if (context) kind = f.area > 160 && preset.kinds.office ? 'office' : 'shop';
+    }
     const spec = preset.kinds[kind], seed = hash2(cx, cz);
     const floor = spec.floor, ground = spec.ground ?? floor;
     let levels, height;
@@ -239,7 +303,42 @@ function buildBuildings(raw, preset, roads, zones) {
       if (f.precinct && kind !== 'temple' && kind !== 'shrine') levels = Math.min(levels, 2);
       height = Math.round((ground + (levels - 1) * floor) * 10) / 10;
     }
+    if (b.cityLevels || mapped?.levels) {
+      levels = b.cityLevels || mapped.levels;
+      if (b.height == null) height = ground + (levels - 1)*floor;
+    }
     const out = { rings: b.rings, kind, height, levels, seed, known: b.height != null };
+    if(b.heightSource) out.heightSource=b.heightSource;
+    if(b.cityId) out.plateauId=b.cityId;
+    if(b.cityRoof && !mapped?.style?.roofShape) {
+      out.roofPlanes=b.cityRoof.planes;
+      out.rings=[b.cityRoof.outline.slice(0,-1)];
+    }
+    if(b.roofSample && !mapped?.style?.roof) out.roofSample=b.roofSample;
+    if (mapped) {
+      out.osmWay = mapped.id;
+      out.mappedFields = [...(explicitKind ? ['kind'] : []), ...(mapped.height && b.heightSource==='osm' ? ['height'] : []),
+        ...(mapped.levels && !b.cityLevels ? ['levels'] : []), ...Object.keys(mapped.style || {})];
+      for(const field of ['builtYear','fabric'])if(mapped[field]){
+        out[field]=mapped[field];out.mappedFields.push(field);
+      }
+      if (mapped.style) out.style = {...mapped.style};
+    }
+    if (f.businesses) {
+      f.businesses.sort((a,b) => b.score - a.score || Number(!!b.name)-Number(!!a.name) || a.trade.localeCompare(b.trade));
+      out.businesses = [...new Set(f.businesses.map(q => q.trade))];
+      const match = f.businesses[0];
+      // One name per frontage. A ground-floor record outranks unlevelled POIs.
+      const candidates = f.businesses.filter(q => q.score === match.score && q.name);
+      if (match.name && new Set(candidates.map(q=>q.name)).size === 1) {
+        out.shopName = match.name;
+        if (match.osmId) out.shopOsmId = match.osmId;
+      }
+      out.trade = match.trade;
+      out.tradeSource = match.source;
+      out.tradeDistance = Math.round(match.distance * 100) / 100;
+    }
+    if (context) out.inferredUse = context;
     if (b.minHeight > 0) out.minHeight = b.minHeight;                           // a part that starts above the ground (a tower's observation deck)
     if (front != null) out.road = front;
     const tags = [...f.poi];
@@ -307,7 +406,8 @@ function tidyRoads(all) {
   });
 }
 
-export function buildScene(raw, preset) {
+export function buildScene(raw, preset, options={}) {
+  if (raw.regional || options.commercial) raw=prepareRegion(raw,{plateau:true,aerial:true,points:true,...options});
   const { roads, viaducts } = arrangeRails(tidyRoads(buildRoads(raw, preset)));
   // where railway lines go underground: the ends of the tunnelled stretches (a track that stops at one of these has not reached the end of the line)
   const railPortals = (raw.rails || []).filter(r => (r.brunnel === 'tunnel' || r.layer < 0) && r.points.length >= 2).flatMap(r => [r.points[0], r.points[r.points.length - 1]]);
@@ -334,13 +434,16 @@ export function buildScene(raw, preset) {
   return { passages, osm: raw.osm || null,
     format: SCENE_FORMAT,
     name: raw.name, center: raw.center, size: raw.size, credits: raw.credits, preset: preset.name,
+    ...(raw.fringe?{fringe:raw.fringe}:{}),
     terrain: raw.terrain || null,
     horizon: raw.horizon?.tan?.length ? raw.horizon : null,
     railPortals,
     trackHalls,
     roads, viaducts, water, streams, areas, buildings,
     trees: raw.trees || [],
-    pois: raw.pois.map(p => (p.class === 'railway' && p.subclass ? { x: p.x, z: p.z, class: p.class, subclass: p.subclass } : { x: p.x, z: p.z, class: p.class })),
+    ...(raw.groundHints?{groundHints:raw.groundHints}:{}),
+    ...(raw.aerialTrees?.length ? {aerialTrees:raw.aerialTrees} : {}),
+    pois: raw.pois.map(p => ((p.class === 'railway' || p.class === 'post' || p.class === 'bus') && p.subclass ? { x: p.x, z: p.z, class: p.class, subclass: p.subclass } : { x: p.x, z: p.z, class: p.class })),
     // Things added by hand or by an AI. The builder places them as they are.
     extras: { props: [], models: [], notes: '' },
   };

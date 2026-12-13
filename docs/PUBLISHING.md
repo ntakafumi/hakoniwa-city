@@ -7,7 +7,7 @@ Links in the README, the Colab notebook and `package.json` assume these names:
 
 - Account: `ntakafumi`
 - Repository: `hakoniwa-city`
-- Branch: `main`
+- Branch: `release-0.3.0-rc5`
 
 If yours differ, see "Changing the names" at the end.
 
@@ -27,11 +27,11 @@ When it prints "No problems found", you can upload.
 Create an empty public repository named `hakoniwa-city` on GitHub (do not add a README or license there). Then, in this folder:
 
 ```
-git init -b main
+git init -b release-0.3.0-rc5
 git add .
-git commit -m "HakoniwaCity 0.1.0"
+git commit -m "HakoniwaCity 0.3.0"
 git remote add origin https://github.com/ntakafumi/hakoniwa-city.git
-git push -u origin main
+git push -u origin release-0.3.0-rc5
 ```
 
 - `examples-local/` (data built from real maps) is excluded by `.gitignore` and will not be uploaded.
@@ -41,7 +41,7 @@ git push -u origin main
 
 | What | Where | Result |
 |---|---|---|
-| GitHub Pages | Settings → Pages → Branch `main`, folder `/ (root)`, Save | Anyone can try it at `https://ntakafumi.github.io/hakoniwa-city/` with nothing to install |
+| Test RC5 | Download this branch as a ZIP, unzip it and open `dist/hakoniwa.html` | The live GitHub Pages site stays unchanged |
 | Actions | Actions tab | Tests and the single-file build run on every push |
 | Description | About, at the top right of the repository | e.g. "Walkable 3D towns from maps, with three.js". Put the Pages URL under Website |
 

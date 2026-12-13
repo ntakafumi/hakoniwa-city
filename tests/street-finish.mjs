@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {streetFinish,envelope} from '../src/style/street-finish.js';
+import {readBuilding} from '../src/mapped-buildings.js';
+const tag={'building:material':'brick',start_date:'1973-10'};
+const geometry=[[0,0],[0,1],[1,1],[0,0]].map(([lat,lon])=>({lat,lon}));
+const old=readBuilding({tags:{building:'yes',...tag},geometry,id:12},Number,Number);
+assert.equal(old.fabric,'brick');
+assert.equal(old.builtYear,1973);
+assert.deepEqual(envelope({start_date:'circa 1930','building:material':'unknown'}),{});
+const b={seed:17,...old};
+const appearance=streetFinish(b,'office','#ffffff',false);
+assert.notEqual(appearance.wall,'#ffffff');
+assert.equal(streetFinish(b,'office','#123456',true).wall,'#123456');
+assert.equal(streetFinish({...b,fabric:'glass'},'office','#cccccc',false).finish,'curtain');
+const noData={seed:456};
+assert.deepEqual(streetFinish(noData,'shop','#778899',false),streetFinish(noData,'shop','#778899',false));
+assert(!('builtYear' in noData));
+console.log('Street finish tests passed');

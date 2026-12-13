@@ -31,7 +31,15 @@ registerBuilder('skyscraper', (m, tools) => {
     const g = Math.min(...r.map(([x, z]) => surface.heightAt(x, z))), top = g + m.podium, k = `f|tower|${m.wall || '#93a2ad'}|upper|glass`;
     for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]); if (len < 0.3) continue; batch.quad(k, [a[0], top, a[1]], [b[0], top, b[1]], [b[0], g, b[1]], [a[0], g, a[1]], [0, 0, Math.max(1, Math.round(len / 3.2)), Math.max(1, Math.round(m.podium / 4.2))]); batch.box(C('#8a9094'), (a[0] + b[0]) / 2, top + 0.3, (a[1] + b[1]) / 2, (b[0] - a[0]) / len, (b[1] - a[1]) / len, len / 2, 0.35, 0.2); surface.solids.segment(a[0], a[1], b[0], b[1], 0.4, m.podium); }
     for (const [i, j, k2] of THREE.ShapeUtils.triangulateShape(r.map(p => new THREE.Vector2(p[0], p[1])), [])) batch.tri(C('#7f8689'), [r[i][0], top, r[i][1]], [r[j][0], top, r[j][1]], [r[k2][0], top, r[k2][1]]); }
-  let ring = q.b.rings[0].slice(); if (ring.length > 3 && Math.hypot(ring[0][0] - ring.at(-1)[0], ring[0][1] - ring.at(-1)[1]) < 0.01) ring.pop();
+  // A stepped tower may be mapped as several concentric extrusions.
+  // Keep its widest footprint for the profile and the tallest part for H.
+  const tiers = m.profile && !m.podium && !m.shift && !m.pick ? site.near.filter(o =>
+    o !== q && Math.hypot(o.x-q.x,o.z-q.z)<1.5 && !o.b.minHeight &&
+    o.b.height > q.b.height*.6 && o.b.height < q.b.height &&
+    o.o.short >= q.o.short && o.o.long <= q.o.long*1.5) : [];
+  const base = tiers.reduce((a,b)=>a.o.short>b.o.short?a:b,q);
+  tiers.forEach(replace);
+  let ring = base.b.rings[0].slice(); if (ring.length > 3 && Math.hypot(ring[0][0] - ring.at(-1)[0], ring[0][1] - ring.at(-1)[1]) < 0.01) ring.pop();
   const cx = q.x + (m.shift?.[0] || 0), cz = q.z - (m.shift?.[1] || 0), y0 = Math.min(...ring.map(([x, z]) => surface.heightAt(x, z))), H = m.height || q.b.height, R = Math.max(...ring.map(([x, z]) => Math.hypot(x - q.x, z - q.z)));
   const wall = m.wall || '#93a2ad', finish = m.finish || 'glass', floor = m.floor || 4.2, bay = m.bay || 3.2, key = part => finish === 'mirror' && part === 'upper' ? `mg|${wall}` : `f|tower|${wall}|${part}|${finish === 'mirror' ? 'glass' : finish}`, trim = C(mix(wall, -0.35)), pale = C(mix(wall, 0.45));
   const profile = m.profile || [[0, 1], [1, 1]], sd = m.slice ? (() => { const [e, n] = m.slice.toward, l = Math.hypot(e, n) || 1; return [e / l, -n / l]; })() : null;
@@ -49,6 +57,16 @@ registerBuilder('skyscraper', (m, tools) => {
       const Am = lobby ? lerp(A0, A1) : A0, Bm = lobby ? lerp(B0, B1) : B0, nf = Math.max(1, Math.round(((A1[1] + B1[1]) / 2 - Am[1]) / floor)), hi = 0.9 + 0.08 * f1, lo = 0.9 + 0.08 * f0 - 0.06;
       if (lobby) batch.quad(key('ground'), Am, Bm, B0, A0, [0, 0, Math.max(1, Math.round(len / (bay * 2))), 1], [0.9, 0.9, 0.78, 0.78]);                                                      // the tall lobby floor
       batch.quad(key('upper'), A1, B1, Bm, Am, [0, 0, nb, nf], [hi, hi, lo, lo]);
+      if(tools.detailed && lobby>2.5 && len>3){
+        const dx=(B0[0]-A0[0])/len,dz=(B0[2]-A0[2])/len;
+        const sign=(-dz*(A0[0]-cx)+dx*(A0[2]-cz))>0?1:-1;
+        const nx=-dz*sign,nz=dx*sign;
+        for(let j=1;j<nb;j++){
+          const t=j/nb;
+          batch.box(trim,A0[0]+dx*len*t+nx*.052,A0[1]+lobby/2,A0[2]+dz*len*t+nz*.052,dx,dz,.04,lobby/2,.065);
+        }
+        batch.box(trim,(A0[0]+B0[0])/2+nx*.065,A0[1]+lobby*.68,(A0[2]+B0[2])/2+nz*.065,dx,dz,len/2,.052,.08);
+      }
       // relief: a pier standing out of the wall between the bays, from the lobby to the top of this stretch, and a ledge at its head
       if (m.piers) { const dx = (B0[0] - A0[0]) / len, dz = (B0[2] - A0[2]) / len, ox = (A0[0] + B0[0]) / 2 - cx, oz = (A0[2] + B0[2]) / 2 - cz, sg = (-dz * ox + dx * oz) > 0 ? 1 : -1, nx = -dz * sg, nz = dx * sg, every = m.piers === true ? 2 : m.piers;
         for (let b = 0; b <= nb; b += every) { const t2 = b / nb, bx = Am[0] + (Bm[0] - Am[0]) * t2, bz = Am[2] + (Bm[2] - Am[2]) * t2, tx = A1[0] + (B1[0] - A1[0]) * t2, tz = A1[2] + (B1[2] - A1[2]) * t2, yb = Am[1], yt = Math.min(A1[1], B1[1]);
@@ -56,7 +74,7 @@ registerBuilder('skyscraper', (m, tools) => {
         batch.box(fin, (A1[0] + B1[0]) / 2 + nx * 0.22, Math.min(A1[1], B1[1]) - 0.35, (A1[2] + B1[2]) / 2 + nz * 0.22, dx, dz, len / 2 + 0.2, 0.35, 0.26); } }
   }
   // the block that joins this tower to its twin (both rise out of one slab): from this tower's middle towards [east, north], up to a fraction of the height
-  if (m.join) { const [je, jn] = m.join.toward, L = Math.hypot(je, jn), dx = je / L, dz = -jn / L, w = (m.join.width || q.o.short * 0.82) / 2, top2 = H * (m.join.top ?? 0.62), P = (a, v, h) => [cx + dx * a - dz * v, y0 + h, cz + dz * a + dx * v];
+  if (m.join) { const [je, jn] = m.join.toward, L = Math.hypot(je, jn), dx = je / L, dz = -jn / L, w = (m.join.width || base.o.short * 0.82) / 2, top2 = H * (m.join.top ?? 0.62), P = (a, v, h) => [cx + dx * a - dz * v, y0 + h, cz + dz * a + dx * v];
     for (const sg of [-1, 1]) { const A = P(0, sg * w, 0), B = P(L, sg * w, 0), A1 = P(0, sg * w, top2), B1 = P(L, sg * w, top2), nb = Math.max(1, Math.round(L / bay)), nf = Math.max(1, Math.round((top2 - 7) / floor)), lo = t => [t[0], y0 + 7, t[2]];
       batch.quad(key('ground'), sg > 0 ? lo(B) : lo(A), sg > 0 ? lo(A) : lo(B), sg > 0 ? A : B, sg > 0 ? B : A, [0, 0, Math.max(1, Math.round(L / (bay * 2))), 1], [0.9, 0.9, 0.78, 0.78]);
       batch.quad(key('upper'), sg > 0 ? B1 : A1, sg > 0 ? A1 : B1, sg > 0 ? lo(A) : lo(B), sg > 0 ? lo(B) : lo(A), [0, 0, nb, nf], [0.95, 0.95, 0.86, 0.86]);

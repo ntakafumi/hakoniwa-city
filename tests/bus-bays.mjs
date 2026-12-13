@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {busBays} from '../src/bus-bays.js';
+import {parseOsmTags} from '../src/fetch.js';
+import {buildScene} from '../src/spec.js';
+const poi=(x,z)=>({x,z,class:'bus',subclass:'bus_stop'});
+const rail={class:'railway',subclass:'station',x:0,z:0};
+assert(!busBays({}).exclude(0,0));
+assert(!busBays({pois:[rail,poi(-20,0),poi(0,0),poi(20,0)]}).exclude(0,0));
+const pois=[rail,poi(-20,0),poi(0,18),poi(20,0)];
+const g=busBays({pois,osm:{nodes:[{kind:'bus_stop',x:-19,z:0}]}});
+assert.equal(g.stops.length,3);
+assert(g.exclude(0,0));assert(!g.exclude(100,0));
+assert(busBays({pois:[{class:'bus',subclass:'bus_station',x:0,z:0}]}).exclude(0,0));
+const osm=parseOsmTags({elements:[{type:'way',id:1,geometry:[{lat:0,lon:0},{lat:0,lon:.0002}],
+ tags:{highway:'service',access:'no',bus:'yes',oneway:'yes'}}]},0,0);
+assert(busBays({osm}).exclude(10,1));
+const raw={size:100,center:[0,0],osm,buildings:[],roads:[[[22,0],[0,0]],[[10,-10],[10,10]]].map(points=>({points,class:'service'})),areas:[],water:[],waterways:[],trees:[],pois:[],rails:[],credits:[]};
+const s=buildScene(raw,JSON.parse(readFileSync('presets/japan-city.json')));
+assert.equal(s.roads[0].busDirection,-1);assert(!s.roads[1].busOnly);
+console.log('Bus terminal, ordinary streets, fallback, reversed and crossing ways passed');

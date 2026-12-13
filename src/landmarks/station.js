@@ -27,6 +27,18 @@ registerBuilder('brick-station', (m, tools) => {
   const drums = parts.filter(q => q.n >= 7 && q.o.long < 30 && q.o.long / q.o.short < 1.2).sort((p, q) => along(p) - along(q)), domeAt = drums.length >= 2 ? [along(drums[0]), along(drums.at(-1))] : [a0 + (a1 - a0) * 0.2, a0 + (a1 - a0) * 0.8];
   if (m.length && drums.length >= 2) { a0 = (domeAt[0] + domeAt[1]) / 2 - m.length / 2; a1 = a0 + m.length; }   // the map draws the wings in pieces; the published length, centred between the domes
   const centre = (domeAt[0] + domeAt[1]) / 2, D = m.depth || 22, y0 = surface.heightAt(body.x, body.z);
+  // The terminal wings turn diagonally at the ends. Their centroids
+  // can lie outside the straight body even when they pierce its roof.
+  for (const q of info) {
+    if (parts.includes(q) || tools.taken.has(q.i) || q.b.minHeight ||
+        q.b.height<15 || q.b.height>(m.domeTip || 37.6) || q.o.long>2*D || q.o.short<D*.6) continue;
+    const u=along(q);
+    if (Math.min(Math.abs(u-a0),Math.abs(u-a1))>D*1.3 || Math.abs(across(q))>D) continue;
+    if (q.b.rings[0].some(([x,z])=>{
+      const p={x,z}, a=along(p);
+      return a>a0 && a<a1 && Math.abs(across(p))<D*.43;
+    })) replace(q);
+  }
   // which side is the front: the side away from the tracks
   const railSide = [1, -1].map(s => { let n = 0; for (let a = a0; a <= a1; a += 20) for (const d of [30, 50, 70]) if (surface.railAt(body.x + ux * a - uz * s * d, body.z + uz * a + ux * s * d)) n++; return n; }), front = railSide[0] > railSide[1] ? -1 : 1;
   { const [qx, , qz] = [body.x + ux * (a0 + a1) / 2 - uz * front * 55, 0, body.z + uz * (a0 + a1) / 2 + ux * front * 55]; (tools.scene.quiet ||= []).push({ x: qx, z: qz, r: 150 }); }   // no poles and wires on the station square
@@ -50,9 +62,13 @@ registerBuilder('brick-station', (m, tools) => {
     obox(frame, a, v + s * 0.065, yb + wh / 2, 0.028, wh / 2, 0.02); obox(frame, a, v + s * 0.065, yb + wh * 0.5, hw, 0.035, 0.022); obox(frame, a, v + s * 0.062, yb + wh * 0.76, hw, 0.02, 0.018); obox(frame, a, v + s * 0.062, yb + wh * 0.26, hw, 0.02, 0.018);
     if (hood) { obox(stone, a, v + s * 0.16, yb + wh + 0.32, hw + 0.32, 0.08, 0.16); obox(stone, a, v + s * 0.1, yb + wh + 0.12, hw + 0.2, 0.12, 0.1); obox(stone, a, v + s * 0.15, yb + wh + 0.16, 0.13, 0.2, 0.12); }
     else if (!arch) obox(stone, a, v + s * 0.1, yb + wh + 0.1, hw + 0.2, 0.1, 0.1);
-    if (arch) { const N = 10, yc = yb + wh, pt = (t, rr, o) => P(a + Math.cos(t) * rr * e, v + s * o, yc + Math.sin(t) * rr);                            // a round head: glass, a fan of bars, and a ring of stone with a keystone
+    if (arch) { const N = tools.detailed ? 20 : 10, yc = yb + wh, pt = (t, rr, o) => P(a + Math.cos(t) * rr * e, v + s * o, yc + Math.sin(t) * rr);                            // a round head: glass, a fan of bars, and a ring of stone with a keystone
       for (let j = 0; j < N; j++) { const t0 = Math.PI * j / N, t1 = Math.PI * (j + 1) / N; batch.tri(glass, P(a, v + s * 0.03, yc), pt(t0, hw, 0.03), pt(t1, hw, 0.03));
         beam(batch, stone, pt(t0, hw + 0.1, 0.1), pt(t1, hw + 0.1, 0.1), 0.2); beam(batch, frame, pt(t0, hw - 0.03, 0.06), pt(t1, hw - 0.03, 0.06), 0.05); }
+      if(tools.detailed) {
+        for(let j=1;j<N;j+=2)beam(batch,plinth,pt(j*Math.PI/N,hw+.016,.204),pt(j*Math.PI/N,hw+.192,.204),.014);
+        obox(stone,a,v+s*.171,yc+hw+.12,.101,.156,.092);
+      }
       for (const t of [Math.PI / 4, Math.PI / 2, Math.PI * 3 / 4]) beam(batch, frame, P(a, v + s * 0.062, yc), pt(t, hw - 0.04, 0.062), 0.035);
       obox(frame, a, v + s * 0.065, yc, hw, 0.035, 0.022); obox(stone, a, v + s * 0.17, yc + hw + 0.12, 0.13, 0.22, 0.12); } };
   // Dirt over a stretch of wall: the dark of splash and soot at the foot, and streaks hanging below each ledge.

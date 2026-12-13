@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {shadowHeights,wallFraction} from '../src/style/sun-survey.js';
+const g=new Float32Array(25), r=new Uint8Array(100);
+r[4*12]=8;
+assert.deepEqual([...shadowHeights(5,1,g,r,{x:1,y:1,z:0}).slice(10,15)],[2,3,0,0,0]);
+assert.deepEqual([...shadowHeights(5,1,g,r,{x:-1,y:1,z:0}).slice(10,15)],[0,0,0,3,2]);
+assert.deepEqual(shadowHeights(5,1,g,r,{x:0,y:1,z:0}),g);
+assert.deepEqual(shadowHeights(5,1,g,r,{x:0,y:-1,z:1}),g);
+assert.equal(wallFraction(0),0);
+assert.equal(wallFraction(1),.5);
+assert(wallFraction(4)>.9 && wallFraction(4)<1);

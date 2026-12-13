@@ -45,7 +45,8 @@ for (let n = 0; n < 5200 && buildings.length < 520; n++) {
   else if (random() < 0.06) pois.push({ x: r2(cx), z: r2(cz), class: 'shop', subclass: '', rank: 50 });
 }
 const shrine = buildings.find(b => b.c[0] > 150 && b.c[1] < -100) || buildings[0];
-pois.push({ x: 53, z: -52, class: 'railway', subclass: 'station', rank: 5 });      // station
+pois.push({ x: 53, z: -52, class: 'railway', subclass: 'station', rank: 5 });
+for (const [x, z] of [[96, -78], [-120, 118], [150, 40]]) pois.push({ x, z, class: 'communications_tower', subclass: 'tower', rank: 20, height: 38 });   // steel aerial towers (one stands where the ground there is free)      // station
 for (const [x, z] of [[41, -20], [-62, -13], [-145, 62], [-155, -92]]) pois.push({ x, z, class: 'bus', subclass: 'bus_stop', rank: 30 });   // bus stops (they stand only where the map marks them)
 pois.push({ x: r2(shrine.c[0]), z: r2(shrine.c[1]), class: 'place_of_worship', subclass: 'shinto', rank: 10 });
 const count = 43, heights = [];

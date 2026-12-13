@@ -133,19 +133,28 @@ export function buildPrecipitation(kind) {
   const geometry = new THREE.BufferGeometry(), positions = new Float32Array(count * (rain ? 6 : 3));
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   const object = rain
-    ? new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: '#c9d6e2', transparent: true, opacity: 0.42, fog: false }))
+    ? new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: '#c9d6e2', transparent: true, opacity: 0.42, depthWrite:false, fog: false }))
     : new THREE.Points(geometry, new THREE.PointsMaterial({ map: softDot(), color: '#ffffff', size: 0.22, transparent: true, opacity: 0.9, depthWrite: false, fog: false }));
   object.name = rain ? 'Rain' : 'Snow'; object.frustumCulled = false;
   let time = 0;
   const wrap = (v, size) => ((v % size) + size) % size;
   object.userData.update = (dt, center) => {
     time += dt;
+    const natural=object.userData.natural;
+    object.material.opacity=rain?(natural?.205:.42):(natural?.77:.9);
+    if(!rain)object.material.size=natural?.153:.22;
     for (let i = 0; i < count; i++) {
       const drift = rain ? time * 2.5 : Math.sin(time * 0.7 + phase[i]) * 1.6 + time * 0.5;
       const x = center.x - box[0] / 2 + wrap(base[i * 3] + drift - center.x, box[0]);
       const y = center.y - 6 + wrap(base[i * 3 + 1] - time * speed * (rain ? 1 : 0.7 + (phase[i] % 1) * 0.6) - center.y, box[1]);
       const z = center.z - box[2] / 2 + wrap(base[i * 3 + 2] + (rain ? 0 : Math.cos(time * 0.5 + phase[i]) * 1.2) - center.z, box[2]);
-      if (rain) positions.set([x, y, z, x + 0.09, y + 0.85, z], i * 6); else positions.set([x, y, z], i * 3);
+      const j=i*(rain?6:3);
+      positions[j]=x;positions[j+1]=y;positions[j+2]=z;
+      if(rain){
+        const distance=Math.hypot(x-center.x,y-center.y,z-center.z);
+        const streak=natural ? (.16+.37*(phase[i]%1))*Math.min(1,distance*.29) : .85;
+        positions[j+3]=x-streak*.105;positions[j+4]=y+streak;positions[j+5]=z;
+      }
     }
     geometry.attributes.position.needsUpdate = true;
   };
@@ -153,17 +162,41 @@ export function buildPrecipitation(kind) {
 }
 
 // glow of street lamps at night
-export function buildGlows(points) {
+export function buildGlows(points, physical=false) {
   if (!points.length) return null;
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points.flat(), 3));
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points.flatMap(p => p.slice(0, 3)), 3));   // (a point may carry a fourth number: how far below it the ground lies; 0 = no pool of light under it)
   const glow = new THREE.Points(geometry, new THREE.PointsMaterial({ map: softDot(), color: '#ffe2a6', size: 3.0, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
   glow.name = 'Lamp glows'; glow.frustumCulled = false;
+  if(physical){
+    // Luminous diffusers at the position and size of the installed fixtures.
+    glow.material.size=2.7;
+    glow.material.opacity=.27;
+    const group=new THREE.Group();group.name='Lamp light';group.add(glow);
+    const m=new THREE.Matrix4();
+    for(const round of [false,true]){
+      const lights=points.filter(p=>(p[3]!=null && p[5]!=='lane' && p[5]!=='shelter')===round);
+      if(!lights.length)continue;
+      const shape=round?new THREE.SphereGeometry(1,14,10):new THREE.BoxGeometry(.245,.024,.56);
+      const mat=new THREE.MeshBasicMaterial({color:round?'#ffda92':'#ffd894'});
+      mat.color.multiplyScalar(round?4.25:5.7);
+      const bulbs=new THREE.InstancedMesh(shape,mat,lights.length);
+      lights.forEach(([x,y,z,h,rot,kind],i)=>{
+        if(round){
+          const r=h===0 ? .164 : .174;
+          m.makeScale(r,h===0 ? .172 : r,r);
+        }else {m.makeRotationY(rot||0); if(kind==='shelter')m.scale(new THREE.Vector3(5,.92,.204)); else if(kind==='lane')m.scale(new THREE.Vector3(.85,1,.74));}
+        bulbs.setMatrixAt(i,m.setPosition(x,round||kind==='lane'||kind==='shelter'?y:y+.055,z));
+      });
+      group.add(bulbs);
+    }
+    return group;
+  }
   // pool of light under a street lamp (a soft-edged disc on the ground)
   const disc = new THREE.CircleGeometry(8, 20).rotateX(-Math.PI / 2);
   const pools = new THREE.InstancedMesh(disc, new THREE.MeshBasicMaterial({ map: softDot(), color: '#ffc98a', transparent: true, opacity: 0.36, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), points.length);
   const m = new THREE.Matrix4();
-  points.forEach((p, i) => pools.setMatrixAt(i, m.makeTranslation(p[0], p[1] - 5.8 + 0.12, p[2])));
+  points.forEach((p, i) => pools.setMatrixAt(i, p[3] === 0 ? m.makeScale(0, 0, 0) : m.makeTranslation(p[0], p[1] - (p[3] ?? 5.8) + 0.12, p[2])));
   pools.name = 'Lamp pools'; pools.frustumCulled = false;
   const group = new THREE.Group(); group.name = 'Lamp light'; group.add(glow, pools);
   return group;

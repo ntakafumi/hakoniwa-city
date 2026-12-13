@@ -4,6 +4,17 @@
 // runs from `python3 server.py` (and Colab) with no build step or extra download.
 import * as T from 'three';
 
+// A finish may change the look of a weather: FINISH_LOOK[finish][weather] is laid over WEATHER_LOOK[weather].
+export const FINISH_LOOK = {
+  real: {
+    sunny: { exposure: 1.04, contrast: 1.035, saturation: .92, ao: 1.34, tint: [1.01,1,.985], bloom: .13, threshold: 1.15, vignette: .13, air: .00145 },
+    rain: { exposure: 1.08, saturation: .86, contrast: 1.045, ao: 1.08, bloom: .19, air: .0021 },
+    snow: { saturation: .86, ao: .82, bloom: .2, air: .0026 },
+    night: { saturation: .82, ao: .87, bloom: .41, contrast: 1.015, tint: [1.035,1,.965] },
+  },
+  // 'crisp': a clear day seen sharply — deeper colour and more contrast, with the shade kept readable (the light itself is in play.js: FINISH_LIGHT)
+  crisp: { sunny: { exposure: 1.1, contrast: 1.12, saturation: 1.16, ao: 1.25, tint: [1.045, 1.0, 0.94] } },
+};
 // Looks are tuned per weather skin; `exposure` reproduces the v6 exposure values.
 export const WEATHER_LOOK = {
   sunny: { exposure: 1.06, bloom: 0.24, threshold: 0.9, ao: 0.74, saturation: 1.07, contrast: 1.05, tint: [1.03, 1.0, 0.955], vignette: 0.16 },   // a warm, gathered daylight: the greens lean to yellow, the shadows stay soft
@@ -25,6 +36,13 @@ uniform vec2 resolution;
 uniform float radius;
 varying vec2 vUv;
 const int SAMPLES = 16;
+// Rotate one basis per pixel. The 16 golden-angle directions are invariant.
+const vec3 spiral[16] = vec3[16](
+  ${Array.from({length:16},(_,i)=>{
+    const h=(i+.5)/16, spread=Math.sqrt(1-h*h);
+    return 'vec3('+[spread*Math.cos(i*2.399963),spread*Math.sin(i*2.399963),h].map(x=>x.toFixed(10)).join(',')+')';
+  }).join(',')}
+);
 
 vec3 viewPosition(vec2 uv) {
   float depth = texture2D(tDepth, uv).x;
@@ -50,13 +68,14 @@ void main() {
   float angle = hash(gl_FragCoord.xy) * 6.2831853;
   vec3 tangent = normalize(cross(n, abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
   vec3 bitangent = cross(n, tangent);
+  vec3 axisX = tangent*cos(angle)+bitangent*sin(angle);
+  vec3 axisY = bitangent*cos(angle)-tangent*sin(angle);
   float occlusion = 0.0;
   for (int i = 0; i < SAMPLES; i++) {
     float fi = float(i);
-    float a = angle + fi * 2.399963;                 // golden-angle spiral
-    float h = (fi + 0.5) / float(SAMPLES);
-    float spread = sqrt(1.0 - h * h);
-    vec3 dir = tangent * cos(a) * spread + bitangent * sin(a) * spread + n * h;
+    vec3 localDir = spiral[i];
+    float h = localDir.z;
+    vec3 dir = axisX*localDir.x + axisY*localDir.y + n*h;
     // Two scales at once: every other sample reaches far (about 2 m), which darkens the ground where a wall, a car or a tree trunk meets it
     // and the corners where buildings stand close together; the rest stay short and pick out small creases.
     float reach = mod(fi, 2.0) < 0.5 ? radius : radius * 4.6;
@@ -64,7 +83,9 @@ void main() {
     vec4 clip = projectionMatrix_ * vec4(s, 1.0);
     vec2 suv = clip.xy / clip.w * 0.5 + 0.5;
     if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) continue;
-    float sceneZ = viewPosition(suv).z;
+    float zClip = texture2D(tDepth, suv).x * 2.0 - 1.0;
+    float sceneZ = (inverseProjection[2].z*zClip+inverseProjection[3].z) /
+                   (inverseProjection[2].w*zClip+inverseProjection[3].w);
     float range = smoothstep(0.0, 1.0, reach / max(abs(p.z - sceneZ), 1e-4));
     occlusion += step(s.z + 0.03, sceneZ) * range * (reach > radius ? 1.25 : 1.0);
   }
@@ -136,6 +157,8 @@ uniform sampler2D tColor;
 uniform sampler2D tBloom;
 uniform sampler2D tAO;
 uniform sampler2D tDepth;
+uniform float air;
+uniform vec3 skyElevation;
 uniform float exposure, bloomStrength, aoStrength, saturation, contrast, vignette;
 uniform vec3 tint;
 // v8.18: depth of field, for the opening movie only (strength 0 everywhere else: one test and the plain texture read).
@@ -181,13 +204,13 @@ void main() {
   hdr *= mix(1.0, ao, aoStrength);
   hdr += texture2D(tBloom, vUv).rgb * bloomStrength;
   if (shaftStrength > 0.0) {                              // light shafts: march towards the sun on screen; sky that is visible along the way lets light through
-    vec2 toSun = sunScreen - vUv; float lit = 0.0;
+    vec2 toSun = sunScreen - vUv; float lit = 0.0, distanceToSun = length(toSun);
     for (int i = 1; i <= 24; i++) {
       float f = float(i) / 24.0; vec2 at = vUv + toSun * f * 0.92;
       float open = step(0.99999, texture2D(tDepth, clamp(at, 0.001, 0.999)).x);
-      lit += open * (1.0 - smoothstep(0.0, 0.6, length(sunScreen - at))) * (1.0 - f * 0.7);
+      lit += open * (1.0 - smoothstep(0.0, 0.6, distanceToSun*(1.0-f*0.92))) * (1.0 - f * 0.7);
     }
-    hdr += shaftColor * (lit / 24.0) * shaftStrength * (1.0 - smoothstep(0.2, 1.1, length(toSun)));
+    hdr += shaftColor * (lit / 24.0) * shaftStrength * (1.0 - smoothstep(0.2, 1.1, distanceToSun));
   }
   // v6 drew the painted sky without tone mapping; keep its colours exactly.
   bool sky = texture2D(tDepth, vUv).x >= 0.99999;
@@ -221,6 +244,15 @@ void main() {
   float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(vec3(luma), c, saturation);
   c = max((c - 0.5) * contrast + 0.5, c * 0.45);   // contrast, with a floor: the plain formula sent every dark colour in shade below zero, so dark things in shadow (a manhole, a tree trunk, a charcoal wall) came out as flat black shapes
+  if (air > 0.0 && !sky) {
+    // Keep the foreground clear and separate successive blocks with distance.
+    float distanceM = max(0.0, toonDepth(vUv) - 14.0);
+    float depthBand = smoothstep(18.,116.,distanceM);
+    float haze = (.22+.22*depthBand) * (1.0 - exp(-air * distanceM));
+    float horizon = 1.-smoothstep(.05,.53,abs(dot(skyElevation,vec3(vUv*2.-1.,1.))));
+    vec3 airLight=mix(vec3(.59,.725,.89),vec3(.745,.815,.88),horizon);
+    c = mix(c,airLight,haze);
+  }
   vec2 q = vUv - 0.5;
   c *= 1.0 - vignette * smoothstep(0.25, 0.85, dot(q, q) * 2.0);
   c = toSRGB(clamp(c, 0.0, 1.0));
@@ -247,14 +279,14 @@ export function createPostPipeline(renderer) {
   const bright = pass(BRIGHT_FRAG, { tColor: { value: null }, threshold: { value: 0.9 } });
   const down = pass(DOWN_FRAG, { tColor: { value: null }, texel: { value: new T.Vector2() } });
   const up = pass(UP_FRAG, { tColor: { value: null }, tBase: { value: null }, texel: { value: new T.Vector2() } });
-  const final = pass(FINAL_FRAG, { toon: { value: 0 }, toonTexel: { value: new T.Vector2() }, toonWidth: { value: 1.6 }, toonInk: { value: 0.85 }, toonPx: { value: 0.001 }, camNearT: { value: 0.2 }, camFarT: { value: 6000 }, sunScreen: { value: new T.Vector2(0.5, 0.5) }, shaftStrength: { value: 0 }, shaftColor: { value: new T.Vector3(1, 0.8, 0.55) }, dofStrength: { value: 0 }, dofFocus: { value: 10 }, dofRange: { value: 5 }, camNear: { value: .1 }, camFar: { value: 350 }, dofTexel: { value: new T.Vector2() },
+  const final = pass(FINAL_FRAG, { skyElevation:{value:new T.Vector3()}, air: { value: 0 }, toon: { value: 0 }, toonTexel: { value: new T.Vector2() }, toonWidth: { value: 1.6 }, toonInk: { value: 0.85 }, toonPx: { value: 0.001 }, camNearT: { value: 0.2 }, camFarT: { value: 6000 }, sunScreen: { value: new T.Vector2(0.5, 0.5) }, shaftStrength: { value: 0 }, shaftColor: { value: new T.Vector3(1, 0.8, 0.55) }, dofStrength: { value: 0 }, dofFocus: { value: 10 }, dofRange: { value: 5 }, camNear: { value: .1 }, camFar: { value: 350 }, dofTexel: { value: new T.Vector2() },
     tColor: { value: null }, tBloom: { value: black }, tAO: { value: white }, tDepth: { value: null },
     exposure: { value: 1.05 }, bloomStrength: { value: 0.2 }, aoStrength: { value: 0.6 },
     saturation: { value: 1 }, contrast: { value: 1 }, vignette: { value: 0.15 }, tint: { value: new T.Vector3(1, 1, 1) },
   });
 
   let settings = { post: false, ao: false, bloom: false, msaa: 0 };
-  let look = WEATHER_LOOK.sunny;
+  let base = WEATHER_LOOK.sunny, look = base;
   let outline = 0.6;
   let sceneTarget = null, aoTarget = null, aoBlurTarget = null, downTargets = [], upTargets = [];
   const BLOOM_LEVELS = 5;
@@ -296,7 +328,7 @@ export function createPostPipeline(renderer) {
   return {
     get active() { return settings.post; },
     configure(next) { settings = { ...settings, ...next }; build(); },
-    setWeather(weather) { look = WEATHER_LOOK[weather] || WEATHER_LOOK.sunny; },
+    setWeather(weather, finish) { base = { ...(WEATHER_LOOK[weather] || WEATHER_LOOK.sunny), ...(FINISH_LOOK[finish]?.[weather] || {}) }; },
     /** v8.18: depth of field. {distance, range, strength}: what is `distance` metres from the camera is sharp, and things blur over `range` metres either side, up to `strength` pixels (at 1080 lines). null turns it off. */
     setToon(amount) { final.uniforms.toon.value = amount; },
     // Outline strength 0..1: sets both how dark and how wide the ink lines are (width is in CSS pixels, so it looks the same on high-density screens).
@@ -314,6 +346,7 @@ export function createPostPipeline(renderer) {
       catch { renderer.setRenderTarget(null); return Promise.resolve(); }
     },
     render(scene, camera) {
+      look = globalThis.hakoniwaLook?.grade ? { ...base, ...globalThis.hakoniwaLook.grade } : base;   // (hakoniwaLook: tuning from the console)
       if (!settings.post || !sceneTarget) { renderer.setRenderTarget(null); renderer.render(scene, camera); return; }
       const shadowUpdate = renderer.shadowMap.autoUpdate;
       renderer.setRenderTarget(sceneTarget);
@@ -355,7 +388,9 @@ export function createPostPipeline(renderer) {
         bloomTexture = source.texture;
       }
 
-      const u = final.uniforms;
+      const u = final.uniforms; u.air.value = look.air || 0;
+      const eye=camera.matrixWorld.elements, lens=camera.projectionMatrix.elements;
+      u.skyElevation.value.set(eye[1]/lens[0],eye[5]/lens[5],-eye[9]);
       u.tColor.value = sceneTarget.texture; u.tDepth.value = sceneTarget.depthTexture; u.tBloom.value = bloomTexture; u.tAO.value = aoTexture;
       u.exposure.value = look.exposure; u.bloomStrength.value = settings.bloom ? look.bloom / BLOOM_LEVELS * 2.2 : 0;
       u.aoStrength.value = settings.ao ? look.ao : 0;

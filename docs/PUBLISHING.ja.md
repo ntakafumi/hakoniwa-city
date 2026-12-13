@@ -7,7 +7,7 @@ README・Colab ノートブック・`package.json` の中のリンクは、次�
 
 - アカウント: `ntakafumi`
 - リポジトリ名: `hakoniwa-city`
-- ブランチ: `main`
+- ブランチ: `release-0.3.0-rc5`
 
 違う名前にするときは、最後の「名前を変えるとき」を見てください。
 
@@ -28,11 +28,11 @@ GitHub で `hakoniwa-city` という名前の空のリポジトリを作りま�
 そのあと、このフォルダーで次を実行します。
 
 ```
-git init -b main
+git init -b release-0.3.0-rc5
 git add .
-git commit -m "HakoniwaCity 0.1.0"
+git commit -m "HakoniwaCity 0.3.0"
 git remote add origin https://github.com/ntakafumi/hakoniwa-city.git
-git push -u origin main
+git push -u origin release-0.3.0-rc5
 ```
 
 - `examples-local/`(祇園四条など、実在の地図から作ったデータ)は `.gitignore` で外してあるので、上がりません。
@@ -42,7 +42,7 @@ git push -u origin main
 
 | すること | 場所 | できること |
 |---|---|---|
-| GitHub Pages を有効にする | Settings → Pages → Branch を `main`、フォルダーを `/ (root)` にして Save | `https://ntakafumi.github.io/hakoniwa-city/` で、インストールなしに誰でも試せる |
+| RC5 の動作確認 | このブランチの ZIP を展開し、`dist/hakoniwa.html` を開く | 公開中の GitHub Pages は変更しない |
 | Actions の結果を見る | Actions タブ | push のたびにテストと1ファイル版の作成が走る |
 | 説明を入れる | リポジトリ右上の About | 例:「地図から歩ける3D箱庭をつくる three.js ライブラリ」。Website に Pages の URL |
 

@@ -84,3 +84,15 @@ A pack for a region is one file like `src/landmarks/japan.js`; register it the s
 | `suspension-bridge` | a great suspension bridge: towers, main cables, hangers, a truss with two decks, anchorages (レインボーブリッジ); the map's roads along it are taken up into it | `towers`, `towerHeight`, `clearance`, `truss`, `width`, `side`, `colour` |
 
 Towers the map shows as a nest of tapering squares are drawn as lattice towers even when they are not in any pack (to the height the map gives).
+
+## Surface finishes / 表面の仕上げ
+
+With Architecture HD on, each landmark uses a finish based on its kind.
+Set `"visualDetail": {"material": "steel"}` on a landmark to override it.
+Choose `steel`, `stone`, `timber` or `panel`.
+Use `"visualDetail": false` to skip the extra finish.
+
+「建築の高精細化」が有効なとき、建造物の種類に応じて表面を仕上げます。
+各定義に `"visualDetail": {"material": "steel"}` を加えると、仕上げを指定できます。
+指定できる値は `steel`、`stone`、`timber`、`panel` です。
+追加の仕上げを省く場合は `"visualDetail": false` を指定します。

@@ -106,6 +106,7 @@ export function buildNearGrass(surface, preset, { radius = 26, cell = 0.3, capac
       const px = (i + r1) * cell, pz = (j + r2) * cell, d = Math.hypot(px - x, pz - z);
       if (d > radius || Math.abs(px) > surface.half - 1 || Math.abs(pz) > surface.half - 1) continue;
       const kind = surface.classAt(px, pz);
+      if(kind===C.LOT && ((surface.stationSquare?.maintained(px,pz))||surface.forecourtAt?.(px,pz)||surface.cycleAt?.(px,pz)||surface.hardAt?.(px,pz)))continue;
       let chance = density[kind], fringe = 0, bank = false;
       if (kind === C.LOT && banks.size && banks.has(Math.round(px) + ',' + Math.round(pz))) { chance = 0.85; bank = true; }
       // nothing grows out of the paving laid round a building
@@ -177,7 +178,7 @@ export function buildBirds(size, { count = 16 } = {}) {
 
 
 // Things carried on the wind: petals in spring, fallen leaves in autumn, fireflies on summer and spring nights. They float only in a box around the camera.
-export function buildAir(preset) {
+export function buildAir(preset,trees=[]) {
   const c = preset.conditions || {}, night = Boolean(preset.mood.night);
   if (preset.mood.precipitation) return null;
   const kind = night ? (c.season === 'summer' || c.season === 'spring' ? 'firefly' : null) : c.season === 'spring' ? 'petal' : c.season === 'autumn' ? 'leaf' : c.season === 'summer' ? 'seed' : null;
@@ -195,10 +196,30 @@ export function buildAir(preset) {
   else { ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.ellipse(16, 16, 13, 7, 0.6, 0, Math.PI * 2); ctx.fill(); }
   const material = new THREE.PointsMaterial({ map: new THREE.CanvasTexture(dot), size: spec.size, vertexColors: true, transparent: true, opacity: kind === 'firefly' ? 1 : 0.92, depthWrite: false, alphaTest: kind === 'firefly' ? 0 : 0.3, blending: kind === 'firefly' ? THREE.AdditiveBlending : THREE.NormalBlending, fog: kind !== 'firefly' });
   const points = new THREE.Points(geometry, material); points.name = 'Air ' + kind; points.frustumCulled = false;
+  // The illustration presets use a camera-centred shower. In a street
+  // view confine petals to the windward trees and their downwind area.
+  const litter=kind==='petal'||kind==='leaf', sources=new Map();
+  const bin=(x,z)=>Math.floor(x/8)*65536+Math.floor(z/8);
+  if(litter)for(const tree of trees){
+    if(kind==='petal'?tree.kind!=='sakura':!['broadleaf','sakura','ginkgo','maple','willow'].includes(tree.kind))continue;
+    for(let i=-1;i<=3;i++)for(let j=-1;j<=2;j++){
+      const b=bin(tree.x+8*i,tree.z+8*j);
+      sources.set(b,Math.max(sources.get(b)??-Infinity,tree.y+tree.height+1.2));
+    }
+  }
+  const initialColors=colors.slice();
+  let natural=false;
+  points.userData.setNatural=on=>{
+    natural=on;
+    points.visible=!on||!litter||sources.size>0;
+    material.size=on?({petal:.042,leaf:.103,seed:.036,firefly:.12})[kind]:spec.size;
+  };
   const wrap = (v, size) => ((v % size) + size) % size;
   let time = 0;
   points.userData.update = (dt, center, surface) => {
     time += dt;
+    if(!points.visible)return;
+    let seen=0;
     for (let i = 0; i < count; i++) {
       const p = phase[i], sway = Math.sin(time * (0.9 + (p % 1)) + p);
       const x = center.x - box[0] / 2 + wrap(base[i * 3] + time * spec.wind * (0.7 + (p % 1) * 0.6) + sway * 0.9 - center.x, box[0]);
@@ -206,8 +227,16 @@ export function buildAir(preset) {
       let y;
       if (kind === 'firefly') y = (surface ? surface.heightAt(x, z) : center.y) + 0.4 + (p / 6.283) * 2.2 + Math.sin(time * 0.6 + p * 3.0) * 0.5 + (Math.sin(time * 2.1 + p * 5.0) > 0.2 ? 0 : -40);   // goes dark now and then (blinking)
       else y = center.y - 5 + wrap(base[i * 3 + 1] - time * spec.fall * (0.7 + (p % 1) * 0.7) + sway * 0.25 - center.y, box[1]);
-      positions[i * 3] = x; positions[i * 3 + 1] = y; positions[i * 3 + 2] = z;
+      if(natural){
+        if((x-center.x)**2+(y-center.y)**2+(z-center.z)**2<2.25)continue;
+        if(litter && y>(sources.get(bin(x,z))??-Infinity))continue;
+      }
+      for(let channel=0;channel<3;channel++)colors[seen*3+channel]=initialColors[i*3+channel];
+      positions[seen*3]=x; positions[seen*3+1]=y; positions[seen*3+2]=z;
+      seen++;
     }
+    geometry.setDrawRange(0,seen);
+    geometry.attributes.color.needsUpdate=true;
     geometry.attributes.position.needsUpdate = true;
   };
   return points;
@@ -280,9 +309,9 @@ export function buildRainbow(sunDirection) {
   const seg = 96, pos = [], uv = [], index = [], R = 900 * Math.tan(42 * Math.PI / 180);
   for (let i = 0; i <= seg; i++) { const a = i / seg * Math.PI * 2; for (const [k, u] of [[0.93, 0], [1.0, 1]]) { pos.push(Math.cos(a) * R * k, Math.sin(a) * R * k, 0); uv.push(u, i / seg); } if (i < seg) { const b = i * 2; index.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); } }
   const geometry = new THREE.BufferGeometry(); geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geometry.setIndex(index);
-  const material = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uFloor: { value: 0 } },
+  const material = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uFloor: { value: 0 }, arcStrength:{value:.34} },
     vertexShader: 'varying vec2 vUv; varying float vY; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vY = w.y; gl_Position = projectionMatrix * viewMatrix * w; }',
-    fragmentShader: 'uniform float uFloor; varying vec2 vUv; varying float vY; vec3 hue(float t){ return clamp(abs(mod(t * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0); } void main(){ if (vY < uFloor) discard; float edge = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x); float rise = smoothstep(uFloor, uFloor + 120.0, vY); gl_FragColor = vec4(hue(0.78 * (1.0 - vUv.x)) , 1.0) * edge * rise * 0.34; }' });
+    fragmentShader: 'uniform float arcStrength, uFloor; varying vec2 vUv; varying float vY; vec3 hue(float t){ return clamp(abs(mod(t * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0); } void main(){ if (vY < uFloor) discard; float edge = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x); float rise = smoothstep(uFloor, uFloor + 120.0, vY); gl_FragColor = vec4(hue(0.78 * (1.0 - vUv.x)) , 1.0) * edge * rise * arcStrength; }' });
   const mesh = new THREE.Mesh(geometry, material); mesh.name = 'Rainbow'; mesh.frustumCulled = false; mesh.renderOrder = -500;
   const anti = sunDirection.clone().negate().normalize(), at = new THREE.Vector3();
   mesh.userData.update = eye => { mesh.position.copy(eye).addScaledVector(anti, 900); mesh.lookAt(at.copy(eye)); material.uniforms.uFloor.value = eye.y - 2; };
@@ -296,19 +325,40 @@ export function buildSkyShow(preset, sunDirection) {
   const clear = !mood.precipitation && c.weather !== 'cloudy';
   // towering cloud
   if (clear && !mood.night && (c.season === 'summer' || c.weather === 'after')) {
-    const S = 512, canvas = document.createElement('canvas'); canvas.width = S; canvas.height = S;
-    const ctx = canvas.getContext('2d'), blobs = [];
-    let seed = 17; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    for (let i = 0; i < 70; i++) { const t = rnd(), h = Math.pow(rnd(), 0.7); blobs.push([S * (0.5 + (t - 0.5) * (1.0 - h * 0.62)), S * (0.94 - h * 0.78), S * (0.06 + rnd() * 0.075) * (1.15 - h * 0.45)]); }
-    blobs.sort((a, b) => b[1] - a[1]);
-    for (const [x, y, r] of blobs) { ctx.fillStyle = '#9fb4cf'; ctx.beginPath(); ctx.arc(x + r * 0.12, y + r * 0.2, r, 0, Math.PI * 2); ctx.fill(); }      // shading
-    for (const [x, y, r] of blobs) { const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.35, r * 0.1, x, y, r); g.addColorStop(0, '#ffffff'); g.addColorStop(0.75, '#f3f6fb'); g.addColorStop(1, 'rgba(226,234,246,0.0)'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
-    const fade = ctx.createLinearGradient(0, S * 0.8, 0, S); fade.addColorStop(0, 'rgba(0,0,0,0)'); fade.addColorStop(1, 'rgba(0,0,0,1)'); ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = fade; ctx.fillRect(0, S * 0.8, S, S * 0.2);
-    const map = new THREE.CanvasTexture(canvas); map.colorSpace = THREE.SRGBColorSpace;
-    const tint = new THREE.Color(mood.sunColor).lerp(new THREE.Color('#ffffff'), 0.55);
-    for (const [angle, size, lift] of [[0.6, 900, 0], [2.3, 700, 30], [3.5, 1050, -10], [5.1, 620, 20]]) {
-      const cloud = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map, color: tint, transparent: true, depthWrite: false, fog: false }));
-      cloud.userData.at = [Math.cos(angle) * 1650, size * 0.42 + lift, Math.sin(angle) * 1650]; cloud.renderOrder = -900; cloud.frustumCulled = false; group.add(cloud);
+    // (These were four copies of one picture: a pyramid of seventy equal discs, each a quarter of the sky high. A thunderhead is none of that. It is
+    // lopsided — one tower far above its neighbours, shoulders of unequal height; its outline is small cauliflower knobs on large swellings, not circles;
+    // it is lit from the sun's side and blue-grey on the other and underneath; its base is flat and dark and lost in the haze of the horizon. Each is now
+    // drawn by itself, from its own numbers, smaller, and there are three with a low bank of ordinary cumulus between.)
+    const horizon = new THREE.Color(mood.skyHorizon), hz = `${Math.round(horizon.r * 255)},${Math.round(horizon.g * 255)},${Math.round(horizon.b * 255)}`;
+    const draw = (seed0, side, low) => { const S = 512, canvas = document.createElement('canvas'); canvas.width = S; canvas.height = S; const ctx = canvas.getContext('2d'), blobs = [];
+      let seed = seed0; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, base = S * 0.86;
+      const towers = low ? Array.from({ length: 7 }, (_, i) => [0.1 + i * 0.135 + (rnd() - 0.5) * 0.06, 0.1 + rnd() * 0.16, 0.07 + rnd() * 0.04]) : [[0.42 + rnd() * 0.16, 0.6 + rnd() * 0.14, 0.15], [0.22 + rnd() * 0.1, 0.3 + rnd() * 0.16, 0.12], [0.7 + rnd() * 0.1, 0.22 + rnd() * 0.2, 0.12], [0.1 + rnd() * 0.06, 0.1 + rnd() * 0.08, 0.08], [0.88 - rnd() * 0.05, 0.08 + rnd() * 0.08, 0.08]];
+      for (const [cx, hgt, wid] of towers) { const n = Math.round(14 + hgt * 60); let lean = (rnd() - 0.5) * 0.1;
+        for (let i = 0; i < n; i++) { const h = Math.pow(rnd(), 0.8), w = wid * (1 - h * 0.55) * (0.7 + 0.6 * Math.sin(h * 9 + cx * 20) ** 2 * 0.5 + 0.3), r = S * (0.025 + rnd() * 0.05) * (1.1 - h * 0.35);
+          blobs.push([S * (cx + lean * h + (rnd() - 0.5) * 2 * w), base - S * hgt * h - r * 0.6, r]); } }
+      for (let i = 0, n = blobs.length; i < n; i++) if (rnd() < 0.7) { const [x, y, r] = blobs[i], a = -Math.PI * rnd(); blobs.push([x + Math.cos(a) * r * 0.85, y + Math.sin(a) * r * 0.85, r * (0.28 + rnd() * 0.3)]); }   // the small knobs on the large swellings
+      // (Drawn one lit ball at a time it was a heap of popcorn. The masses are first run together into one white body with a soft, knobbed outline;
+      // the modelling is then laid over the whole: the body in shade, the sun's side of it brought back to white, and on each swelling only a faint
+      // warmth above and a faint blue beneath, so that the forms turn without ever becoming separate balls.)
+      const nBig = blobs.length; { const mask = document.createElement('canvas'); mask.width = S; mask.height = S; const mx = mask.getContext('2d'); mx.fillStyle = '#fff'; for (const [x, y, r] of blobs) { mx.beginPath(); mx.arc(x, y, r * 0.92, 0, Math.PI * 2); mx.fill(); }
+        ctx.filter = 'blur(2.6px)'; ctx.drawImage(mask, 0, 0); ctx.filter = 'none'; ctx.drawImage(mask, 0, 0);
+        ctx.globalCompositeOperation = 'source-atop'; ctx.fillStyle = 'rgb(168,184,210)'; ctx.fillRect(0, 0, S, S);                                              // all in shade
+        ctx.filter = 'blur(9px)'; ctx.globalAlpha = 0.95; ctx.drawImage(mask, side * 22, -26); ctx.filter = 'blur(4px)'; ctx.globalAlpha = 0.55; ctx.drawImage(mask, side * 7, -9); ctx.filter = 'none'; ctx.globalAlpha = 1; }   // the sun's side back to white
+      for (const [x, y, r] of blobs.filter(q2 => q2[2] > S * 0.035)) { const l = ctx.createRadialGradient(x + side * r * 0.35, y - r * 0.4, 0, x + side * r * 0.35, y - r * 0.4, r * 0.9); l.addColorStop(0, 'rgba(255,253,246,0.2)'); l.addColorStop(1, 'rgba(255,253,246,0)'); ctx.fillStyle = l; ctx.fillRect(x - r * 1.4, y - r * 1.4, r * 2.8, r * 2.8);
+        const d = ctx.createRadialGradient(x - side * r * 0.45, y + r * 0.6, 0, x - side * r * 0.45, y + r * 0.6, r * 0.95); d.addColorStop(0, 'rgba(120,140,176,0.16)'); d.addColorStop(1, 'rgba(120,140,176,0)'); ctx.fillStyle = d; ctx.fillRect(x - r * 1.5, y - r * 1.5, r * 3, r * 3); }
+      { const g = ctx.createLinearGradient(side > 0 ? 0 : S, 0, side > 0 ? S : 0, 0); g.addColorStop(0, 'rgba(120,140,172,0.42)'); g.addColorStop(0.55, 'rgba(120,140,172,0.08)'); g.addColorStop(1, 'rgba(255,250,240,0.1)'); ctx.fillStyle = g; ctx.fillRect(0, 0, S, S); }
+      { const g = ctx.createLinearGradient(0, base - S * 0.3, 0, base); g.addColorStop(0, 'rgba(110,128,160,0)'); g.addColorStop(1, 'rgba(110,128,160,0.6)'); ctx.fillStyle = g; ctx.fillRect(0, 0, S, S); }
+      { const g = ctx.createLinearGradient(0, base - S * 0.2, 0, base + S * 0.02); g.addColorStop(0, `rgba(${hz},0)`); g.addColorStop(1, `rgba(${hz},0.75)`); ctx.fillStyle = g; ctx.fillRect(0, 0, S, S); }           // the horizon's haze over its foot
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = '#000'; ctx.fillRect(0, base, S, S - base);                                                                                       // the flat base
+      { const g = ctx.createLinearGradient(0, base - S * 0.1, 0, base); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.85)'); ctx.fillStyle = g; ctx.fillRect(0, base - S * 0.1, S, S * 0.1); }
+      ctx.globalCompositeOperation = 'source-over';
+      const soft = document.createElement('canvas'); soft.width = S; soft.height = S; const sx = soft.getContext('2d'); sx.filter = 'blur(1.6px)'; sx.drawImage(canvas, 0, 0); sx.filter = 'none';   // edges that are vapour, not paper
+      const map = new THREE.CanvasTexture(soft); map.colorSpace = THREE.SRGBColorSpace; return map; };
+    const tint = new THREE.Color(mood.sunColor).lerp(new THREE.Color('#ffffff'), 0.6), sunA = Math.atan2(sunDirection?.[2] ?? 0.4, sunDirection?.[0] ?? 0.5), big = (seedHash => seedHash)(c.weather === 'after' ? 1 : 0);
+    for (const [angle, w, h, lift, seedN, low] of [[0.7, 560, 560, -40, 23, false], [2.5, 400, 400, -30, 71, false], [4.4, 640, 640, -50, 139, false], [1.6, 900, 360, -90, 211, true], [3.4, 800, 320, -85, 307, true], [5.5, 860, 340, -88, 401, true]]) {
+      const side = Math.sin(sunA - angle) > 0 ? 1 : -1, cloud = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: draw(seedN + big * 1000, side, low), color: tint, transparent: true, opacity: low ? 0.8 : 0.94, depthWrite: false, fog: false }));
+      cloud.userData.at = [Math.cos(angle) * 1650, h * 0.36 + lift, Math.sin(angle) * 1650]; cloud.renderOrder = -900 - (low ? 1 : 0); cloud.frustumCulled = false; group.add(cloud);
     }
   }
   // layers of colour along the horizon at dawn and dusk (deeper towards the sun)
