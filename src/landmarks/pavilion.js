@@ -1,3 +1,4 @@
+import { pointInPolygon } from '../geo.js';
 // kind 'tiered-pavilion': a storeyed pavilion of a temple or villa (the Golden Pavilion, the Silver Pavilion): two storeys of one plan under a
 // skirt of roof, a smaller top storey under a pyramid roof, verandas with railings, and a finial. It stands on the map's building at that
 // place when there is one (its position and the way it faces), else at the entry's latitude and longitude, facing `facing` (degrees from north).
@@ -12,6 +13,7 @@ import { registerBuilder } from '../landmarks.js';
 const C = hex => 'c|' + hex, Wd = hex => 'w|' + hex; const Vm = hex => 'v|' + hex;
 // A round column (or post) standing from y0 to y1.
 function column(batch, key, x, z, y0, y1, r, n = 12) {
+  if (batch.architecturalDetail && r >= .1) n+=4;
   for (let k = 0; k < n; k++) { const a0 = k * 2 * Math.PI / n, a1 = (k + 1) * 2 * Math.PI / n;
     batch.quad(key, [x + Math.cos(a0) * r, y0, z + Math.sin(a0) * r], [x + Math.cos(a1) * r, y0, z + Math.sin(a1) * r], [x + Math.cos(a1) * r, y1, z + Math.sin(a1) * r], [x + Math.cos(a0) * r, y1, z + Math.sin(a0) * r], [k * r, y0 / 2, (k + 1) * r, y1 / 2]); }
 }
@@ -41,6 +43,7 @@ function stoneLantern(batch, x, y, z, ax, az, h = 2.3) {
 }
 // A turned shape: a profile of [radius, height] points swept round an upright axis.
 function lathe(batch, key, x, z, profile, n = 14) {
+  if (batch.architecturalDetail) n+=6;
   for (let k = 0; k < n; k++) { const a0 = k * 2 * Math.PI / n, a1 = (k + 1) * 2 * Math.PI / n, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
     for (let i = 0; i < profile.length - 1; i++) { const [r0, y0] = profile[i], [r1, y1] = profile[i + 1]; batch.quad(key, [x + c0 * r0, y0, z + s0 * r0], [x + c1 * r0, y0, z + s1 * r0], [x + c1 * r1, y1, z + s1 * r1], [x + c0 * r1, y1, z + s0 * r1], [k / 2, i / 2, (k + 1) / 2, (i + 1) / 2]); } }
 }
@@ -311,7 +314,7 @@ registerBuilder('great-torii', (m, tools) => {
   const yTop = base + 0.6 + H, rise = 0.95, yL = yTop - 1.8 - rise, yTie = yL - H * 0.17, half = span / 2, lift = u => rise * Math.pow(Math.abs(u) / half, 2.2);
   // A trunk: a round post that is not quite round and not quite straight-sided, thicker at the foot, as a great tree is. The part the tide
   // reaches is bare, darkened wood; above it the paint.
-  const trunk = (u, v, y0, y1, r0, r1, n, seed) => { const c = P(u, v, 0), rows = 9, wet = Math.min(y1, base + 0.6 + Math.min(2.2, (y1 - y0) * 0.22));
+  const trunk = (u, v, y0, y1, r0, r1, n, seed) => { if (tools.detailed) n*=2; const c = P(u, v, 0), rows = tools.detailed ? 14 : 9, wet = Math.min(y1, base + 0.6 + Math.min(2.2, (y1 - y0) * 0.22));
     const rad = (a, t) => (r0 + (r1 - r0) * t + r0 * 0.16 * Math.pow(Math.max(0, 1 - t * 7), 2)) * (1 + 0.045 * Math.sin(3 * a + seed) + 0.03 * Math.sin(5 * a + t * 5 + seed * 2));
     const pt = (k, t) => { const a = k * 2 * Math.PI / n, r = rad(a, t); return [c[0] + Math.cos(a) * r, y0 + (y1 - y0) * t, c[2] + Math.sin(a) * r]; };
     for (let j = 0; j < rows; j++) { const t0 = j / rows, t1 = (j + 1) / rows, key = y0 + (y1 - y0) * t1 <= wet + 0.01 ? tide : red;
@@ -521,11 +524,24 @@ registerBuilder('temple-gate', (m, tools) => {
 //   radius    metres round the place (70)        spacing   metres from one gate to the next (1.1)        height   of a gate (2.7)
 registerBuilder('torii-path', (m, tools) => {
   const { batch, surface, site, scene } = tools, R = m.radius || 70, gap = m.spacing || 1.1, H = m.height || 2.7, red = Vm(m.colour || '#cf4526'), black = C('#221d1a');
+  const nearby=tools.info.filter(q=>Math.hypot(q.x-site.x,q.z-site.z)<R+q.o.long+8);
   let count = 0; const swept = (scene.swept ||= new Set());
   for (const road of scene.roads) { if (!['footpath', 'steps'].includes(road.kind) || road.bridge) continue; const pts = road.points; if (!pts.some(p => Math.hypot(p[0] - site.x, p[1] - site.z) < R)) continue;
     const half = Math.max(1.0, (road.width || 2) / 2 + 0.15); let carry = gap * 0.5;
     for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 0.01) continue; const dx = (b[0] - a[0]) / L, dz = (b[1] - a[1]) / L;
-      for (let d = carry; d < L; d += gap) { const x = a[0] + dx * d, z = a[1] + dz * d; if (Math.hypot(x - site.x, z - site.z) > R) continue; const y = surface.heightAt(x, z), k = 0.92 + ((count * 37) % 17) / 100; count++; for (const ox of [-1, 0, 1]) for (const oz of [-1, 0, 1]) swept.add((Math.round(x / 2) + ox) + ',' + (Math.round(z / 2) + oz));
+      for (let d = carry; d < L; d += gap) { const x = a[0] + dx * d, z = a[1] + dz * d; if (Math.hypot(x - site.x, z - site.z) > R) continue;
+        // Both posts and the ends of the lintel must clear nearby buildings.
+        const blocked=nearby.some(q=>{
+          if(Math.hypot(q.x-x,q.z-z)>q.o.long+half+1)return false;
+          const n=Math.ceil((half+.55)/.25);
+          for(let i=-n;i<=n;i++){
+            const u=i*(half+.55)/n;
+            if(pointInPolygon(x-dz*u,z+dx*u,q.b.rings))return true;
+          }
+          return false;
+        });
+        if(blocked)continue;
+        const y = surface.heightAt(x, z), k = 0.92 + ((count * 37) % 17) / 100; count++; for (const ox of [-1, 0, 1]) for (const oz of [-1, 0, 1]) swept.add((Math.round(x / 2) + ox) + ',' + (Math.round(z / 2) + oz));
         for (const s of [-1, 1]) { const px = x - dz * s * half, pz = z + dx * s * half, py = surface.heightAt(px, pz); column(batch, red, px, pz, py + 0.26, y + H * k, 0.12, 8); column(batch, black, px, pz, py - 0.05, py + 0.27, 0.14, 8); }
         batch.box(red, x, y + H * k - 0.42, z, -dz, dx, half + 0.12, 0.06, 0.05); batch.box(red, x, y + H * k, z, -dz, dx, half + 0.42, 0.08, 0.08); batch.box(black, x, y + H * k + 0.11, z, -dz, dx, half + 0.46, 0.03, 0.1); }
       carry = (carry - L) % gap; if (carry < 0) carry += gap; } }
@@ -552,11 +568,11 @@ registerBuilder('ruin-dome', (m, tools) => {
     const wins = []; for (let f = 0; f < floors; f++) { const y0 = f0 + f * fh, y1 = y0 + wh; if (y1 + 0.75 < Math.min(top(a), top(b))) wins.push([y0, y1]); }
     for (const [o, k2] of [[th / 2, key], [-th / 2, inner]]) { const quad = (s0, ya0, yb0, s1, ya1, yb1) => q2(k2, pt(s0, yb0, o), pt(s1, yb1, o), pt(s1, ya1, o), pt(s0, ya0, o), [(s0 + A[0] + A[1]) / 7, Math.min(ya0, ya1) / 7, (s1 + A[0] + A[1]) / 7, Math.max(yb0, yb1) / 7]);
       quad(0, 0, hA, sa, 0, hA); quad(sa, 0, top(a), a, 0, top(a)); quad(b, 0, top(b), sb, 0, top(b)); quad(sb, 0, hB, L, 0, hB); let y = 0;
-      for (const [y0, y1] of wins) { quad(a, y, y0, b, y, y0); const R = ww / 2, seg = 6; for (let e = 0; e < seg; e++) { const t0 = Math.PI * e / seg, t1 = Math.PI * (e + 1) / seg, p0 = [a + R - Math.cos(t0) * R, y1 - R * 0.55 + Math.sin(t0) * R * 0.55], p1 = [a + R - Math.cos(t1) * R, y1 - R * 0.55 + Math.sin(t1) * R * 0.55];
+      for (const [y0, y1] of wins) { quad(a, y, y0, b, y, y0); const R = ww / 2, seg = tools.detailed ? 12 : 6; for (let e = 0; e < seg; e++) { const t0 = Math.PI * e / seg, t1 = Math.PI * (e + 1) / seg, p0 = [a + R - Math.cos(t0) * R, y1 - R * 0.55 + Math.sin(t0) * R * 0.55], p1 = [a + R - Math.cos(t1) * R, y1 - R * 0.55 + Math.sin(t1) * R * 0.55];
           q2(k2, pt(p0[0], p0[1], o), pt(p1[0], p1[1], o), pt(p1[0], y1 + 0.02, o), pt(p0[0], y1 + 0.02, o)); } y = y1; }
       quad(a, y, top(a), b, y, top(b)); }
     for (const [y0, y1] of wins) { const R = ww / 2; for (const sx of [a, b]) q2(brick, pt(sx, y0, th / 2), pt(sx, y0, -th / 2), pt(sx, y1 - R * 0.55, -th / 2), pt(sx, y1 - R * 0.55, th / 2), [0, 0, 0.3, 1]); q2(wall, pt(a - 0.08, y0, th / 2 + 0.1), pt(b + 0.08, y0, th / 2 + 0.1), pt(b + 0.08, y0, -th / 2), pt(a - 0.08, y0, -th / 2));
-      for (let e = 0; e < 6; e++) { const t0 = Math.PI * e / 6, t1 = Math.PI * (e + 1) / 6, p0 = [a + R - Math.cos(t0) * R, y1 - R * 0.55 + Math.sin(t0) * R * 0.55], p1 = [a + R - Math.cos(t1) * R, y1 - R * 0.55 + Math.sin(t1) * R * 0.55]; q2(brick, pt(p0[0], p0[1], th / 2), pt(p1[0], p1[1], th / 2), pt(p1[0], p1[1], -th / 2), pt(p0[0], p0[1], -th / 2), [0, 0, 0.3, 0.3]); } }
+      for (let e = 0, seg=tools.detailed ? 12 : 6; e < seg; e++) { const t0 = Math.PI * e / seg, t1 = Math.PI * (e + 1) / seg, p0 = [a + R - Math.cos(t0) * R, y1 - R * 0.55 + Math.sin(t0) * R * 0.55], p1 = [a + R - Math.cos(t1) * R, y1 - R * 0.55 + Math.sin(t1) * R * 0.55]; q2(brick, pt(p0[0], p0[1], th / 2), pt(p1[0], p1[1], th / 2), pt(p1[0], p1[1], -th / 2), pt(p0[0], p0[1], -th / 2), [0, 0, 0.3, 0.3]); } }
     for (const [s0, s1] of [[0, sa], [sa, sb], [sb, L]]) q2(brick, pt(s0, top(s0 + 1e-3), th / 2), pt(s1, top(s1 - 1e-3), th / 2), pt(s1, top(s1 - 1e-3), -th / 2), pt(s0, top(s0 + 1e-3), -th / 2), [0, 0, 1, 0.3]);                 // the broken top, brick
     for (const sx of [sa, sb]) q2(brick, pt(sx, top(sx - 0.01), th / 2), pt(sx, top(sx + 0.01), th / 2), pt(sx, top(sx + 0.01), -th / 2), pt(sx, top(sx - 0.01), -th / 2)); };
   for (let k = 0; k < N; k++) { const [u0, v0] = rim(k), [u1, v1] = rim(k + 1), A = P(u0, v0, 0), B = P(u1, v1, 0), h = i2 => drum - hash(i2 % N, 3) * 1.1;

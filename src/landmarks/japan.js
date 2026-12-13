@@ -3,6 +3,7 @@
 // lat/lon need only be within a few tens of metres: the landmark is placed on the map building found there.
 export const JAPAN = [
   { id: 'tokyo-tower', name: '東京タワー', lat: 35.65858, lon: 139.74543, kind: 'lattice-tower', replace: { radius: 45 },
+    forecourt: { hall: 'FOOT TOWN', directory: ['RF   OPEN-AIR STAIR', '3F   TOWER GALLERY', '2F   FOOD COURT', '1F   TICKETS'] },
     night: ['#ff8a2a', '#ffb25e'], nightPower: 1.35,   // after dark the whole tower is floodlit orange (the "Landmark Light")
     fromMap: true,                          // its width at each height comes from the map (a nest of squares)
     taper: [[250, 12]],                     // above the top of the mapped parts it goes on narrowing to the top deck
