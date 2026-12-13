@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/logo/hakoniwa-city.svg" alt="HakoniwaCity" width="640"></p>
 
-<h1 align="center">HakoniwaCity 0.3.0 RC5</h1>
+<h1 align="center">HakoniwaCity 0.3.0</h1>
 
 <p align="center">
   <b>Type a place name. Get a 3D town you can run through, with your own character.</b><br>
@@ -15,7 +15,7 @@
   <img alt="three.js" src="https://img.shields.io/badge/three.js-r180-black">
   <img alt="No build step" src="https://img.shields.io/badge/build%20step-none-blue">
   <img alt="No AI needed" src="https://img.shields.io/badge/AI-not%20required-8a2be2">
-  <a href="https://colab.research.google.com/github/ntakafumi/hakoniwa-city/blob/release-0.3.0-rc5/colab/HakoniwaCity_Colab.ipynb"><img alt="Open In Colab" src="https://colab.research.google.com/assets/colab-badge.svg"></a>
+  <a href="https://colab.research.google.com/github/ntakafumi/hakoniwa-city/blob/main/colab/HakoniwaCity_Colab.ipynb"><img alt="Open In Colab" src="https://colab.research.google.com/assets/colab-badge.svg"></a>
 </p>
 
 <p align="center"><img src="docs/media/journey-030.webp" width="720" alt="The camera rises over Koenji, follows a passing train at Kamakurakokomae and glides down to Takanyan on the beach. After Tokyo Tower, it returns to the alley."></p>
@@ -177,7 +177,7 @@ If HakoniwaCity is useful to you, a star helps other people find it.
 
 <img src="docs/media/ui-en.jpg" alt="The page: a panel on the left with the place box, the look settings and the play buttons, and the town filling the rest" width="100%">
 
-1. **Get the file.** On GitHub press **Code → Download ZIP** and unpack it. (Or `git clone --branch release-0.3.0-rc5 --single-branch https://github.com/ntakafumi/hakoniwa-city.git`.)
+1. **Get the file.** On GitHub press **Code → Download ZIP** and unpack it. (Or `git clone --branch main --single-branch https://github.com/ntakafumi/hakoniwa-city.git`.)
 2. **Open it.** Double-click `dist/hakoniwa.html`. It opens in your browser; Chrome on a desktop or laptop is the tested one. Nothing is installed and nothing is uploaded.
 3. **See a town first.** Press **Sample (fictional town)**. In a few seconds you are standing in a street.
 4. **Move.** Click the picture once, then use the arrow keys or W A S D, hold **Shift** to run, **Space** to jump. Drag to look round, wheel to zoom.
@@ -190,8 +190,8 @@ If nothing appears or it is slow, see [If it runs slowly](#if-it-runs-slowly). I
 
 | Way | How |
 |---|---|
-| **Colab** | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/ntakafumi/hakoniwa-city/blob/release-0.3.0-rc5/colab/HakoniwaCity_Colab.ipynb) Run the cell. Type a place name in `place` to build it straight away. |
-| **In the browser** | [Download RC5](https://github.com/ntakafumi/hakoniwa-city/archive/refs/heads/release-0.3.0-rc5.zip), unzip it and open `dist/hakoniwa.html`. |
+| **Colab** | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/ntakafumi/hakoniwa-city/blob/main/colab/HakoniwaCity_Colab.ipynb) Run the cell. Type a place name in `place` to build it straight away. |
+| **In the browser** | [Download ZIP](https://github.com/ntakafumi/hakoniwa-city/archive/refs/heads/main.zip), unzip it and open `dist/hakoniwa.html`. |
 | **For development** | Run `python3 -m http.server 8000` in this folder and open `http://localhost:8000/`. |
 
 The interface is in English and Japanese. It follows your browser language; switch it at the top of the panel or with `?lang=ja`.
@@ -279,7 +279,7 @@ game.setPolicy('roads');
 | Train timetable | Trains start at fixed times, so a town always runs the same. Set `preset.rails.trainStarts = [0, 12, 30]` (seconds, one per train) to choose them |
 | Walkable ground, heights | `world.surface` (`heightAt`, `classAt`, `canWalk`, `solids`) |
 
-To use it without downloading, replace `./src/index.js` with `https://cdn.jsdelivr.net/gh/ntakafumi/hakoniwa-city@release-0.3.0-rc5/src/index.js` and the preset path with `https://cdn.jsdelivr.net/gh/ntakafumi/hakoniwa-city@release-0.3.0-rc5/presets/japan-city.json`.
+To use it without downloading, replace `./src/index.js` with `https://cdn.jsdelivr.net/gh/ntakafumi/hakoniwa-city@main/src/index.js` and the preset path with `https://cdn.jsdelivr.net/gh/ntakafumi/hakoniwa-city@main/presets/japan-city.json`.
 
 The only runtime dependency is [three.js](https://threejs.org/) (r170 or later), loaded from a CDN. There is no build step.
 
@@ -309,7 +309,7 @@ Ready-to-paste prompts are in `prompts/AI_BRUSHUP.md`.
 | D | Real materials (photographic textures) instead of the drawn ones | The program itself |
 
 **Getting the files and the prompts together.** Press **AI kit (ZIP)** in the app. The ZIP holds this town's `scene.json`, the expanded `preset.json`, the prompts for stages A–D, the format documents, and a `START_HERE.md` that says which files go with which stage.
-Stage D edits the program, so the agent also needs the source: download it with **Code → Download ZIP** on GitHub (`https://github.com/ntakafumi/hakoniwa-city/archive/refs/heads/release-0.3.0-rc5.zip`) or `git clone --branch release-0.3.0-rc5 --single-branch https://github.com/ntakafumi/hakoniwa-city.git`. The prompts are inside it too, in `prompts/`.
+Stage D edits the program, so the agent also needs the source: download it with **Code → Download ZIP** on GitHub (`https://github.com/ntakafumi/hakoniwa-city/archive/refs/heads/main.zip`) or `git clone --branch main --single-branch https://github.com/ntakafumi/hakoniwa-city.git`. The prompts are inside it too, in `prompts/`.
 
 ## Landmarks, built by hand
 

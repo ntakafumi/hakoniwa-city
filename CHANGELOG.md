@@ -1,6 +1,6 @@
 # Changelog / 変更の記録
 
-## 0.3.0 (release candidate / リリース候補)
+## 0.3.0 (2026-12-14)
 
 Where several boarding points form a station plaza, the real finish uses mapped paths and bus lanes to place tactile paving, planted seating and waiting shelters.
 A stationary bus requires a mapped bus-only lane with a known direction and sufficient clearance.

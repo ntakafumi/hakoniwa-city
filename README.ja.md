@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/logo/hakoniwa-city.svg" alt="HakoniwaCity" width="640"></p>
 
-<h1 align="center">HakoniwaCity 0.3.0 RC5</h1>
+<h1 align="center">HakoniwaCity 0.3.0</h1>
 
 <p align="center">
   <b>地名を入れるだけ。自分のキャラクターで走り回れる 3D の町ができる。</b><br>
@@ -15,7 +15,7 @@
   <img alt="three.js" src="https://img.shields.io/badge/three.js-r180-black">
   <img alt="No build step" src="https://img.shields.io/badge/build%20step-none-blue">
   <img alt="No AI needed" src="https://img.shields.io/badge/AI-not%20required-8a2be2">
-  <a href="https://colab.research.google.com/github/ntakafumi/hakoniwa-city/blob/release-0.3.0-rc5/colab/HakoniwaCity_Colab.ipynb"><img alt="Open In Colab" src="https://colab.research.google.com/assets/colab-badge.svg"></a>
+  <a href="https://colab.research.google.com/github/ntakafumi/hakoniwa-city/blob/main/colab/HakoniwaCity_Colab.ipynb"><img alt="Open In Colab" src="https://colab.research.google.com/assets/colab-badge.svg"></a>
 </p>
 
 <p align="center"><img src="docs/media/journey-030.webp" width="720" alt="高円寺の路地から上空へ。鎌倉高校前を走る電車を追い、浜辺にいるたかにゃんに近づく。夜の東京タワーを経て路地に戻る。"></p>
@@ -193,7 +193,7 @@ HakoniwaCity が役に立ったら、スターを付けてもらえると、ほ�
 
 <img src="docs/media/ui-ja.jpg" alt="画面: 左に、場所の入力・見た目の設定・遊ぶためのボタンが並ぶパネル。残りいっぱいに町" width="100%">
 
-1. **ファイルを手に入れる。** GitHub のページで **Code → Download ZIP** を押し、ZIP を展開します。(`git clone --branch release-0.3.0-rc5 --single-branch https://github.com/ntakafumi/hakoniwa-city.git` でも同じです。)
+1. **ファイルを手に入れる。** GitHub のページで **Code → Download ZIP** を押し、ZIP を展開します。(`git clone --branch main --single-branch https://github.com/ntakafumi/hakoniwa-city.git` でも同じです。)
 2. **開く。** `dist/hakoniwa.html` をダブルクリックします。ブラウザで開きます(動作を確かめているのは、パソコンの Chrome です)。何もインストールされず、何もアップロードされません。
 3. **まず町を見る。** 「**サンプル(架空の町)**」を押します。数秒で、通りに立っています。
 4. **動く。** 絵を 1 回クリックしてから、矢印キーか W A S D で移動、**Shift** を押しながらで走る、**Space** でジャンプ。ドラッグで見回し、ホイールで寄り引き。
@@ -208,9 +208,9 @@ HakoniwaCity が役に立ったら、スターを付けてもらえると、ほ�
 
 画面は英語と日本語に対応しています。ブラウザの言語に合わせて切り替わり、パネルの上か `?lang=ja` で変えられます。
 
-**Colab**: [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/ntakafumi/hakoniwa-city/blob/release-0.3.0-rc5/colab/HakoniwaCity_Colab.ipynb) を押してセルを実行します。同じ画面がノートブックの中に出ます。`place` に地名を入れると、開いたときにその場所で作りはじめます。
+**Colab**: [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/ntakafumi/hakoniwa-city/blob/main/colab/HakoniwaCity_Colab.ipynb) を押してセルを実行します。同じ画面がノートブックの中に出ます。`place` に地名を入れると、開いたときにその場所で作りはじめます。
 
-**ブラウザで試す**　[RC5 の ZIP](https://github.com/ntakafumi/hakoniwa-city/archive/refs/heads/release-0.3.0-rc5.zip) を展開し、`dist/hakoniwa.html` を開きます。
+**ブラウザで試す**　[main の ZIP](https://github.com/ntakafumi/hakoniwa-city/archive/refs/heads/main.zip) を展開し、`dist/hakoniwa.html` を開きます。
 
 ### 操作
 
@@ -286,7 +286,7 @@ game.setPolicy('roads');
 
 `examples/minimal.html` に同じ内容があります。API の一覧は `src/index.js` を見てください。
 
-ダウンロードせずに使うときは、`./src/index.js` を `https://cdn.jsdelivr.net/gh/ntakafumi/hakoniwa-city@release-0.3.0-rc5/src/index.js` に、プリセットの場所を `https://cdn.jsdelivr.net/gh/ntakafumi/hakoniwa-city@release-0.3.0-rc5/presets/japan-city.json` に置き換えます。
+ダウンロードせずに使うときは、`./src/index.js` を `https://cdn.jsdelivr.net/gh/ntakafumi/hakoniwa-city@main/src/index.js` に、プリセットの場所を `https://cdn.jsdelivr.net/gh/ntakafumi/hakoniwa-city@main/presets/japan-city.json` に置き換えます。
 
 ## プログラムが読める町
 
@@ -314,7 +314,7 @@ HakoniwaCity は、これから続く仲間の最初の 1 つです。**Hakoniwa
 | D | 描いた絵の代わりに、本物の質感(実写系のテクスチャ)にする | プログラム本体 |
 
 **ファイルと依頼文をまとめて受け取る。** 画面の「AI に渡す一式 (ZIP)」を押すと、この箱庭の `scene.json`、展開済みの `preset.json`、段階 A〜D の依頼文、書式の説明、そして「どの段階でどのファイルを渡すか」を書いた `START_HERE.md` が1つの ZIP で保存されます。
-段階 D はプログラムを書き換えるので、ソースコードも渡します。GitHub の「Code → Download ZIP」(`https://github.com/ntakafumi/hakoniwa-city/archive/refs/heads/release-0.3.0-rc5.zip`)か `git clone --branch release-0.3.0-rc5 --single-branch https://github.com/ntakafumi/hakoniwa-city.git` で入手できます。依頼文はその中の `prompts/` にも入っています。
+段階 D はプログラムを書き換えるので、ソースコードも渡します。GitHub の「Code → Download ZIP」(`https://github.com/ntakafumi/hakoniwa-city/archive/refs/heads/main.zip`)か `git clone --branch main --single-branch https://github.com/ntakafumi/hakoniwa-city.git` で入手できます。依頼文はその中の `prompts/` にも入っています。
 
 ## シンボルは、手で作る
 
