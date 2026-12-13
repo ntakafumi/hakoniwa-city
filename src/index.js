@@ -15,3 +15,5 @@ export { applyConditions, TIMES, WEATHERS, SEASONS } from './atmosphere.js';
 export { createGame } from './play.js';
 export { loadPreset, boot, PRESETS } from './app.js';
 export { t, setLanguage, getLanguage, LANGUAGES, MESSAGES } from './i18n.js';
+export { fontsReady } from './fonts.js';   // await this before buildWorld(): the lettering of the signs (five faces, cut down to the town's own words)
+export { TRADES } from './trades.js';

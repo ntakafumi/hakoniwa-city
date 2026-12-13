@@ -195,17 +195,32 @@ export function exportSim(world, parts = {}) {
   // Can one walk from any part of the town to any other? Counted on the cells: ground that is not a building, a plot, a track, a platform or water,
   // joined 4 ways, with the cells of layer 1 laid over it as links. `parts` are the pieces of 100 m² and more; `islands` what is cut off from the largest.
   const overTrack = new Uint8Array(n * n); for (const c of parts.crossings || []) for (const d of c.decks) stroke([[d.ax, d.az], [d.bx, d.bz]], d.half * 2 + 1, 1, overTrack);   // a level crossing is a way across, though its cells are track
+  let groundParts = null;
   const walk = (() => { const ok = new Uint8Array(n * n), no = [C.BUILDING, C.LOT, C.FARM, C.RAIL, C.WATER, PLATFORM];
     const count = withUpper => { for (let i = 0; i < n * n; i++) ok[i] = (!no.includes(classBytes[i]) || overTrack[i] || (withUpper && upper[i])) ? 1 : 0; const label = new Int32Array(n * n), sizes = [0], stack = [];
       for (let s0 = 0; s0 < n * n; s0++) { if (!ok[s0] || label[s0]) continue; const id = sizes.length; sizes.push(0); label[s0] = id; stack.push(s0);
         while (stack.length) { const i = stack.pop(), c = i % n; sizes[id]++; if (c > 0 && ok[i - 1] && !label[i - 1]) { label[i - 1] = id; stack.push(i - 1); } if (c < n - 1 && ok[i + 1] && !label[i + 1]) { label[i + 1] = id; stack.push(i + 1); } if (i >= n && ok[i - n] && !label[i - n]) { label[i - n] = id; stack.push(i - n); } if (i < n * n - n && ok[i + n] && !label[i + n]) { label[i + n] = id; stack.push(i + n); } } }
       return { label, sizes }; };
-    const A = count(true), B = count(false), big = q => q.sizes.filter(v => v >= 400).length, order = A.sizes.map((v, id) => [v, id]).sort((p, q) => q[0] - p[0]), main = order[0]?.[1] || 0, total = A.sizes.reduce((a, v) => a + v, 0);
+    const A = count(true), B = count(false); groundParts = { ground: B.label, all: A.label, main: A.sizes.map((v, id) => [v, id]).sort((p, q) => q[0] - p[0])[0]?.[1] || 0 };   /* ground that is walkable by itself, and belongs to the largest piece of the town once the decks join its parts */ const big = q => q.sizes.filter(v => v >= 400).length, order = A.sizes.map((v, id) => [v, id]).sort((p, q) => q[0] - p[0]), main = order[0]?.[1] || 0, total = A.sizes.reduce((a, v) => a + v, 0);
     const sum = new Map(); const byClass = {}; let cut = 0; for (let i = 0; i < n * n; i++) { const id = A.label[i]; if (!id) continue; const m = sum.get(id) || sum.set(id, [0, 0]).get(id); m[0] += i % n; m[1] += Math.floor(i / n); if (id !== main) { cut++; const k = surfaceName(classBytes[i]); byClass[k] = (byClass[k] || 0) + 1; } }
     const centre = id => { const m = sum.get(id), v = A.sizes[id]; return [r2((m[0] / v + 0.5) * surface.cell - half), r2((m[1] / v + 0.5) * surface.cell - half)]; };
     return { rule: 'walkable: every ground class but building, lot, farm, rail, platform and water; plus level crossings and the cells of layer 1', components: big(A), componentsWithoutLayer1: big(B), cells: total, largestShare: total ? r2(A.sizes[main] / total) : 0,
       parts: order.filter(q => q[0] >= 400).slice(0, 8).map(([v, id]) => ({ cells: v, centre: centre(id) })), islands: { cells: cut, byClass, largest: order.filter(q => q[1] !== main && q[0] >= 40).slice(0, 8).map(([v, id]) => ({ cells: v, centre: centre(id) })) },
       linksNotInPlay: footways.filter(f => f.layer === 1 && !f.inPlay).map(f => f.id) }; })();
+  // Where does a way down to the ground come out? `on`: 'town' (ground one can walk on that is joined to the rest of the town), 'tracks' (a track
+  // lies within 8 m on two opposite sides: the strip between the tracks of a station), 'platform', 'building' (it runs into a building: see the
+  // deck's portals), another class of ground, or 'island' (walkable ground cut off from the town). `open` is true only for 'town': a footbridge
+  // inside a station that comes down between the tracks, or a gate by the track, is not a way for people walking in the town.
+  // Said of the layer-0 ends of every deck and of every way in to a station on the ground; a deck whose ends on the ground all come down between
+  // tracks or on platforms is marked access: 'station' (the bridge between the platforms).
+  { const cellOf = (x, z) => { const c = Math.floor((x + half) / surface.cell), r = Math.floor((z + half) / surface.cell); return c < 0 || r < 0 || c >= n || r >= n ? -1 : r * n + c; };
+    const hemmed = (x, z) => { for (let k = 0; k < 4; k++) { const ux = Math.cos(k * Math.PI / 4), uz = Math.sin(k * Math.PI / 4); let p = false, q = false; for (let d = 0.5; d <= 8; d += 0.5) { if (surface.railAt(x + ux * d, z + uz * d)) p = true; if (surface.railAt(x - ux * d, z - uz * d)) q = true; } if (p && q) return true; } return false; };
+    const landing = (x, z) => { if (hemmed(x, z)) return 'tracks'; let first = null; for (let ring = 0; ring <= 3; ring++) for (let dr = -ring; dr <= ring; dr++) for (let dc = -ring; dc <= ring; dc++) { if (Math.max(Math.abs(dr), Math.abs(dc)) !== ring) continue; const i = cellOf(x + dc * surface.cell, z + dr * surface.cell); if (i < 0) continue;
+        if (groundParts.ground[i] && groundParts.all[i] === groundParts.main) return 'town'; if (!ring) first = groundParts.ground[i] ? 'island' : classBytes[i] === PLATFORM ? 'platform' : surfaceName(classBytes[i]); } return first || 'outside'; };
+    for (const f of footways) { if (!f.ends) continue; for (const e of f.ends) if (e.layer === 0) { e.on = landing(e.x, e.z); e.open = e.on === 'town'; }
+      const down = f.ends.filter(e => e.layer === 0); if (down.length && down.every(e => e.on === 'platform' || e.on === 'tracks')) f.access = 'station'; }
+    for (const S of stations) for (const e of S.entrances) if (e.layer === 0) { e.on = landing(e.x, e.z); e.open = e.on === 'town'; }
+    walk.endsNotOpen = footways.flatMap(f => (f.ends || []).filter(e => e.layer === 0 && !e.open).map(e => ({ footway: f.id, on: e.on }))); walk.stationEntrancesNotOpen = stations.flatMap(S => S.entrances.filter(e => e.layer === 0 && !e.open).map(e => ({ id: e.id, on: e.on }))); }
   // (T4) no lane runs on over a pedestrian crossing before it stops: its stop line is at least as far from the junction as the crossing is
   const stopPastCrossing = []; for (const l of graph.lanes) { if (!l.stopLine) continue; const j = junctions.find(q => q.id === l.to), end = l.center.at(-1), dStop = Math.hypot(end[0] - j.x, end[1] - j.z);
     for (const x of crosswalks) { if (x.junction !== j.id || x.road !== l.road) continue; const dX = Math.hypot((x.a[0] + x.b[0]) / 2 - j.x, (x.a[1] + x.b[1]) / 2 - j.z); if (dStop >= dX + 1) continue;

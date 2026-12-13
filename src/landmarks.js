@@ -48,7 +48,7 @@ export function buildLandmarks(tools) {
     const anchor = near.slice().sort((p, q) => (q.b.height || 0) - (p.b.height || 0))[0];
     const site = { x: anchor ? anchor.x : at[0], z: anchor ? anchor.z : at[1], ux: anchor ? anchor.o.ux : 1, uz: anchor ? anchor.o.uz : 0, near, anchor };
     const mine = new Set();
-    try { tools.surface?.solids?.as?.('wall'); build(m, { ...tools, site, taken: replaced, replace: q => mine.add(q.i) });   /* taken: the map buildings other landmarks already stand on */ for (const i of mine) replaced.add(i); built.push(m.id); }
+    try { tools.surface?.solids?.as?.('wall'); build(m, { ...tools, ...tools.finishFor?.(m), site, taken: replaced, replace: q => mine.add(q.i) });   /* taken: the map buildings other landmarks already stand on */ for (const i of mine) replaced.add(i); built.push(m.id); }
     catch (error) { console.warn(`landmark ${m.id} was left to the map:`, error); }        // (what it had drawn so far stays; the map buildings stay too)
   }
   scene.landmarksBuilt = built;

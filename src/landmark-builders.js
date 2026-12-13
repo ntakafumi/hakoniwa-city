@@ -32,10 +32,51 @@ export function drawLatticeTower({ batch, surface }, spec) {
   for (let k = 1; k < nodes.length; k++) { const h0 = nodes[k - 1][0], h1 = nodes[k][0], panels = Math.max(1, Math.round((h1 - h0) / Math.max(8, lerpProfile(nodes, (h0 + h1) / 2) * 0.8)));
     for (let j = 0; j < panels; j++, band++) { const a0 = h0 + (h1 - h0) * j / panels, a1 = h0 + (h1 - h0) * (j + 1) / panels, key = band % 2 ? colB : colA, t = Math.max(0.5, lerpProfile(nodes, a0) * 0.035);
       corners.forEach(([su, sv], c) => { const [nu, nv] = corners[(c + 1) % 4];
+        if (spec.detailed && a1-a0>4) {
+          const mid=(a0+a1)/2;
+          beam(batch,key,P(su,sv,mid),P(nu,nv,mid),t*.21);
+          for(const h of [a0,a1])beam(batch,key,P((su+nu)/2,(sv+nv)/2,h),P((su+nu)/2,(sv+nv)/2,mid),t*.18);
+          for(const f of [.25,.75]) {
+            const a=su+(nu-su)*f,b=sv+(nv-sv)*f;
+            beam(batch,key,P(a,b,mid),P((su+nu)/2,(sv+nv)/2,a1),t*.16);
+          }
+        }
         beam(batch, key, P(su, sv, a0), P(su, sv, a1), t);                                                                  // leg
         beam(batch, key, P(su, sv, a1), P(nu, nv, a1), t * 0.6);                                                            // girder round the top of the panel
         beam(batch, key, P(su, sv, a0), P(nu, nv, a1), t * 0.4); beam(batch, key, P(nu, nv, a0), P(su, sv, a1), t * 0.4); }); } }   // cross-bracing on each face
-  for (const [su, sv] of corners) { const f = P(su, sv, 0); batch.box(C('#a9a69d'), f[0], f[1] + 0.6, f[2], ux, uz, 2.2, 0.9, 2.2); surface.solids.circle(f[0], f[2], 2.4, 6); }   // concrete feet
+  if (spec.feet) {
+    // The sloped lower legs are mapped as a fan of thin polygons. Rebuild
+    // them from the four foundations to the first full ring of the tower.
+    for (const [i, foot] of spec.feet.entries()) {
+      const [su,sv]=corners[i], base=surface.heightAt(foot.x,foot.z);
+      batch.box(C('#aaa59a'),foot.x,base+2.9,foot.z,ux,uz,3.6,3.6,3.6);
+      batch.box(C('#d4cfc2'),foot.x,base+6.6,foot.z,ux,uz,3.8,.24,3.8);
+      surface.solids.circle(foot.x,foot.z,3.7,7);
+      const section=t=>{
+        const half=2.85+3.7*t;
+        const top=P(su,sv,nodes[0][0]);
+        return corners.map(([a,b])=>[
+          foot.x+(top[0]-foot.x)*t+half*(a*ux-b*uz),
+          (base+6.8)*(1-t)+top[1]*t,
+          foot.z+(top[2]-foot.z)*t+half*(a*uz+b*ux)]);
+      };
+      let last=section(0);
+      for(let j=1;j<=5;j++){
+        const next=section(j/5);
+        for(let a=0;a<4;a++){
+          const b=(a+1)%4;
+          beam(batch,colA,last[a],next[a],.93);
+          beam(batch,colA,next[a],next[b],.47);
+          beam(batch,colA,last[a],next[b],.32);
+          beam(batch,colA,last[b],next[a],.32);
+        }
+        last=next;
+      }
+      beam(batch,colA,last[i],P(su,sv,nodes[1][0]),.94);
+      beam(batch,colA,last[(i+2)%4],P(su,sv,nodes[0][0]),.8);
+      beam(batch,colA,last[i],P(su,sv,nodes[0][0]),.8);
+    }
+  } else for (const [su, sv] of corners) { const f = P(su, sv, 0); batch.box(C('#a9a69d'), f[0], f[1] + 0.6, f[2], ux, uz, 2.2, 0.9, 2.2); surface.solids.circle(f[0], f[2], 2.4, 6); }   // concrete feet
   { const w = lerpProfile(nodes, top) / 2 + 0.6; batch.box(colB, cx, y0 + top + 0.25, cz, ux, uz, w, 0.25, w, { bottom: true }); }                                             // the platform at the top
   if (spec.core) drum(batch, C(spec.core[1] || '#c9ccd0'), cx, cz, y0, y0 + top, spec.core[0], spec.core[0], 12);                                                                // a lift shaft up the middle
   if (spec.mast) { const [m0, m1, w0, w1] = spec.mast, steps = Math.max(3, Math.round((m1 - m0) / 12)), Q = (su, sv, h) => { const w = (w0 + (w1 - w0) * (h - m0) / (m1 - m0)) / 2; return [cx + ux * w * su - uz * w * sv, y0 + h, cz + uz * w * su + ux * w * sv]; };
@@ -43,6 +84,14 @@ export function drawLatticeTower({ batch, surface }, spec) {
       corners.forEach(([su, sv], c) => { const [nu, nv] = corners[(c + 1) % 4]; beam(batch, key, Q(su, sv, a0), Q(su, sv, a1), 0.35); beam(batch, key, Q(su, sv, a1), Q(nu, nv, a1), 0.22); beam(batch, key, Q(su, sv, a0), Q(nu, nv, a1), 0.18); }); } }
   for (const [m0, m1, w, round] of spec.decks || []) { const mid = (m0 + m1) / 2, hw = w / 2;                                                                                   // observation decks: pale, with a band of dark glass
     const body = night ? colB.replace(/\|[\d.]+\|/, '|0.55|') : colB;                                                                                                 // (the body of a deck is lit more gently than the steel: at full strength it burns out to white)
+    if(spec.detailed && !round) {
+      for (const h of [m0,m1])batch.box(body,cx,y0+h,cz,ux,uz,hw+.33,.14,hw+.33,{bottom:true});
+      const count=Math.ceil(w/1.7);
+      for(let j=0;j<count;j++) for(let side=0;side<4;side++){
+        const a=hw+.1,d=w*j/count-hw,[x,z]=[[a,d],[-d,a],[-a,-d],[d,-a]][side];
+        batch.box(body,cx+ux*x-uz*z,y0+mid+.08*(m1-m0),cz+uz*x+ux*z,ux,uz,.09,.25*(m1-m0),.09);
+      }
+    }
     if (round) { drum(batch, body, cx, cz, y0 + m0, y0 + m1, hw, hw, 16, { bottom: true }); drum(batch, (night ? 'nl|#ffe9c0|0.9|#2f3d4a' : C('#2f3d4a')), cx, cz, y0 + mid - (m1 - m0) * 0.18, y0 + mid + (m1 - m0) * 0.3, hw + 0.08, hw + 0.08, 16, { top: false }); }
     else { batch.box(body, cx, y0 + mid, cz, ux, uz, hw, (m1 - m0) / 2, hw, { bottom: true }); batch.box((night ? 'nl|#ffe9c0|0.9|#2f3d4a' : C('#2f3d4a')), cx, y0 + mid + (m1 - m0) * 0.08, cz, ux, uz, hw + 0.06, (m1 - m0) * 0.24, hw + 0.06); } }
 }
@@ -55,15 +104,42 @@ export function towerNest(info, seed, taken = new Set()) {
   const nodes = [[0, nest[0].o.long]]; nest.forEach((q, k) => nodes.push([q.b.height, (nest[k + 1] || q).o.long]));
   return { nest, decks, slivers, nodes };
 }
+// Require a complete set of four small foundations and matching radial
+// strips. Never clear ordinary buildings by increasing the replacement radius.
+export function mappedSupports(info, seed, width, taken) {
+  const {ux,uz}=seed.o, feet=[], strips=[];
+  for(const [a,b] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
+    const local=q=>[a*((q.x-seed.x)*ux+(q.z-seed.z)*uz),b*((q.z-seed.z)*ux-(q.x-seed.x)*uz)];
+    const corner=info.filter(q=>{
+      if(taken.has(q.i)||q.b.minHeight)return false;
+      const [u,v]=local(q);
+      return Math.min(u,v)>.35*width && Math.max(u,v)<.95*width;
+    });
+    const pad=corner.find(q=>q.o.short>5 && q.o.long<9 && q.b.height<=10 &&
+      local(q).every(v=>v>.65*width));
+    if(!pad)return null;
+    const fan=corner.filter(q=>q.o.short<1.2 && q.o.long>20 && q.o.long<40 &&
+      Math.abs(q.b.height-40)<1 && q.b.rings[0].some(([x,z])=>Math.hypot(x-pad.x,z-pad.z)<7));
+    if(!fan.length)return null;
+    feet.push(pad); strips.push(...fan);
+  }
+  return {feet,strips};
+}
 // kind 'lattice-tower'. With `fromMap`, the widths come from the map's nest of squares and the entry only adds what the map lacks (the true top);
 // otherwise `nodes` gives the whole shape and every map building within `replace.radius` taller than `replace.above` is replaced.
 registerBuilder('lattice-tower', (m, tools) => {
-  const { site, info, replace } = tools; let nodes = m.nodes, x = site.x, z = site.z, ux = site.ux, uz = site.uz;
+  const { site, info, replace } = tools; let feet, nodes = m.nodes, x = site.x, z = site.z, ux = site.ux, uz = site.uz;
   if (m.fromMap) { const seed = site.near.filter(q => q.square && !q.b.minHeight).sort((p, q) => q.b.height - p.b.height)[0], found = seed && towerNest(info, seed); if (!found) throw new Error('no tower found in the map here');
     nodes = found.nodes.slice(); for (const n of m.taper || []) if (n[0] > nodes.at(-1)[0]) nodes.push(n);
+    const supports=nodes[1][0]>40 && mappedSupports(info,seed,nodes[0][1],tools.taken);
+    if(supports){
+      feet=supports.feet;
+      [...feet,...supports.strips].forEach(replace);
+      nodes[0]=[40,nodes[0][1]];
+    }
     x = seed.x; z = seed.z; ux = seed.o.ux; uz = seed.o.uz; [...found.nest, ...found.decks, ...found.slivers].forEach(replace); }
   else for (const q of site.near) if ((q.b.height || 0) >= (m.replace?.above ?? 30) || q.b.minHeight > 0) replace(q);
-  drawLatticeTower(tools, { x, z, ux, uz, nodes, decks: m.decks, mast: m.mast, colours: m.colours, core: m.core, night: m.night, nightPower: m.nightPower });
+  drawLatticeTower(tools, { detailed:tools.detailed, feet, x, z, ux, uz, nodes, decks: m.decks, mast: m.mast, colours: m.colours, core: m.core, night: m.night, nightPower: m.nightPower });
 });
 
 // --- a round lattice tower (a broadcasting tower of steel tube round a concrete core) -------------------------------------------
@@ -79,6 +155,13 @@ registerBuilder('round-tower', (m, tools) => {
       beam(batch, col, P(k, a1, 0), P(k + 1, a1, 0), t * 0.6); } }                                                              // rings
   if (m.core) drum(batch, lit('#b9c0c7', m.nightCore || m.night, 2.2), cx, cz, y0, y0 + top, m.core, m.core, 16);
   for (const [d0, d1, r] of m.decks || []) { const mid = (d0 + d1) / 2;                                                         // decks flare outwards to the top, like an upturned cone
+    if(tools.detailed) {
+      for(const y of [mid,d1])drum(batch,deckCol,cx,cz,y0+y-.18,y0+y+.18,r+.25,r+.25,48,{bottom:true});
+      for(let j=0;j<56;j++){
+        const a=j*Math.PI/28;
+        beam(batch,deckCol,[cx+r*Math.cos(a),y0+mid,cz+r*Math.sin(a)],[cx+r*Math.cos(a),y0+d1,cz+r*Math.sin(a)],.09);
+      }
+    }
     drum(batch, deckCol, cx, cz, y0 + d0, y0 + mid, r * 0.72, r, 28, { bottom: true, top: false }); drum(batch, lit('#31404e', '#ffe9c0', 0.9), cx, cz, y0 + mid, y0 + d1 - (d1 - d0) * 0.12, r, r * 0.98, 28, { top: false }); drum(batch, col, cx, cz, y0 + d1 - (d1 - d0) * 0.12, y0 + d1, r * 0.98, r * 0.9, 28); }
   if (m.mast) { const [m0, m1, r0, r1] = m.mast, steps = 5; for (let j = 0; j < steps; j++) { const a0 = m0 + (m1 - m0) * j / steps, a1 = m0 + (m1 - m0) * (j + 1) / steps; drum(batch, j % 2 ? C('#c9d2da') : col, cx, cz, y0 + a0, y0 + a1, r0 + (r1 - r0) * j / steps, r0 + (r1 - r0) * (j + 1) / steps, 12); } }
   surface.solids.circle(cx, cz, lerpProfile(prof, 0) * 0.5, 8);
@@ -92,6 +175,10 @@ registerBuilder('candle-tower', (m, tools) => {
   const cx = parts[0].x, cz = parts[0].z, y0 = surface.heightAt(cx, cz), [white, red] = (m.colours || ['#f3f1ec', '#d8472b']).map(C); parts.forEach(replace);
   for (let k = 1; k < m.shaft.length; k++) drum(batch, white, cx, cz, y0 + m.shaft[k - 1][0], y0 + m.shaft[k][0], m.shaft[k - 1][1], m.shaft[k][1], 24, { top: false });
   const [d0, d1, r] = m.deck, mid = (d0 + d1) / 2;
+  if(tools.detailed) for(let i=0;i<28;i++) {
+    const a=i*Math.PI/14, x=cx+r*Math.cos(a), z=cz+r*Math.sin(a);
+    beam(batch,white,[x,y0+d0+.3*(d1-d0),z],[x,y0+mid+.15*(d1-d0),z],.105);
+  }
   drum(batch, red, cx, cz, y0 + d0, y0 + d0 + (d1 - d0) * 0.3, r * 0.5, r, 28, { bottom: true, top: false });                    // the saucer's underside
   drum(batch, C('#2f3d4a'), cx, cz, y0 + d0 + (d1 - d0) * 0.3, y0 + mid + (d1 - d0) * 0.15, r, r, 28, { top: false });           // the window band
   drum(batch, white, cx, cz, y0 + mid + (d1 - d0) * 0.15, y0 + d1, r, r * 0.55, 28);                                             // its roof
@@ -105,6 +192,14 @@ registerBuilder('prism-tower', (m, tools) => {
   for (const q of site.near) if ((q.b.height || 0) >= (m.replace?.above ?? 100) || q.b.minHeight > 0) replace(q);
   const turn = Math.atan2(site.uz, site.ux) + Math.PI / n, [b0, b1] = m.body, rTop = m.radius * (m.taper || 1), floors = Math.max(4, Math.round((b1 - b0) / 9));
   for (let j = 0; j < floors; j++) { const a0 = b0 + (b1 - b0) * j / floors, a1 = b0 + (b1 - b0) * (j + 1) / floors, r0 = m.radius + (rTop - m.radius) * j / floors, r1 = m.radius + (rTop - m.radius) * (j + 1) / floors;
+    if(tools.detailed) for(let k=0;k<n;k++){
+      const a=turn+k*2*Math.PI/n, b=a+2*Math.PI/n;
+      for(let j=1;j<8;j++){
+        const x=Math.cos(a)+(Math.cos(b)-Math.cos(a))*j/8;
+        const z=Math.sin(a)+(Math.sin(b)-Math.sin(a))*j/8;
+        beam(batch,frame,[cx+x*r0,y0+a0,cz+z*r0],[cx+x*r1,y0+a1,cz+z*r1],.105);
+      }
+    }
     drum(batch, glass, cx, cz, y0 + a0 + 0.35, y0 + a1, r0, r1, n, { top: j === floors - 1, turn }); drum(batch, frame, cx, cz, y0 + a0, y0 + a0 + 0.35, r0 + 0.05, r0 + 0.05, n, { top: false, turn }); }   // glass, with a pale line at each floor
   for (let k = 0; k < n; k++) { const a = turn + k / n * Math.PI * 2, P = (h, r) => [cx + Math.cos(a) * r, y0 + h, cz + Math.sin(a) * r]; beam(batch, frame, P(b0, m.radius + 0.1), P(b1, rTop + 0.1), 0.7); }   // the corner posts
   if (m.deck) drum(batch, C('#2f3d4a'), cx, cz, y0 + m.deck[0], y0 + m.deck[1], m.radius * 0.95 + 0.12, m.radius * 0.93 + 0.12, n, { top: false, turn });
@@ -121,6 +216,14 @@ registerBuilder('prism-tower', (m, tools) => {
   for (const q of site.near) if ((q.b.height || 0) >= (m.replace?.above ?? 100) || q.b.minHeight > 0) replace(q);
   const turn = Math.atan2(site.uz, site.ux) + Math.PI / n, [b0, b1] = m.body, rTop = m.radius * (m.taper || 1), floors = Math.max(4, Math.round((b1 - b0) / 9));
   for (let j = 0; j < floors; j++) { const a0 = b0 + (b1 - b0) * j / floors, a1 = b0 + (b1 - b0) * (j + 1) / floors, r0 = m.radius + (rTop - m.radius) * j / floors, r1 = m.radius + (rTop - m.radius) * (j + 1) / floors;
+    if(tools.detailed) for(let k=0;k<n;k++){
+      const a=turn+k*2*Math.PI/n, b=a+2*Math.PI/n;
+      for(let j=1;j<8;j++){
+        const x=Math.cos(a)+(Math.cos(b)-Math.cos(a))*j/8;
+        const z=Math.sin(a)+(Math.sin(b)-Math.sin(a))*j/8;
+        beam(batch,frame,[cx+x*r0,y0+a0,cz+z*r0],[cx+x*r1,y0+a1,cz+z*r1],.105);
+      }
+    }
     drum(batch, glass, cx, cz, y0 + a0 + 0.35, y0 + a1, r0, r1, n, { top: j === floors - 1, turn }); drum(batch, frame, cx, cz, y0 + a0, y0 + a0 + 0.35, r0 + 0.05, r0 + 0.05, n, { top: false, turn }); }   // glass, with a pale line at each floor
   for (let k = 0; k < n; k++) { const a = turn + k / n * Math.PI * 2, P = (h, r) => [cx + Math.cos(a) * r, y0 + h, cz + Math.sin(a) * r]; beam(batch, frame, P(b0, m.radius + 0.1), P(b1, rTop + 0.1), 0.7); }   // the corner posts
   if (m.deck) drum(batch, C('#2f3d4a'), cx, cz, y0 + m.deck[0], y0 + m.deck[1], m.radius * 0.95 + 0.12, m.radius * 0.93 + 0.12, n, { top: false, turn });

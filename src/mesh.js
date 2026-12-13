@@ -1,3 +1,5 @@
+import {windowLayers} from './window-layers.js';
+import { indexCorners } from './style/quad-index.js';
 // Helpers for building meshes grouped by material.
 // One Mesh per building would be slow to draw, so faces that share a material are collected into one geometry.
 import * as THREE from 'three';
@@ -16,6 +18,19 @@ export class Batch {
   }
   // tint: optional brightness per corner (1 = unchanged). Used to paint light and shade onto walls: darker near the ground, under the eaves and in corners.
   tri(key, a, b, c, ua = [0, 0], ub = [1, 0], uc = [0, 1], tint = null) {
+    // Keep the little variations from the aerial survey without allocating
+    // one canvas, normal map, draw call and shader binding per roof colour.
+    if(key.startsWith('sampleRoof|')){
+      const [,finish,colour]=key.split('|');
+      const shared='r|'+finish+'|#f8f8f8';
+      this.tri(shared,a,b,c,ua,ub,uc,tint||[1,1,1]);
+      const data=this.part(shared).col;
+      const rgb=new THREE.Color(colour);
+      for(let i=data.n-9;i<data.n;i+=3){
+        data.a[i]*=rgb.r;data.a[i+1]*=rgb.g;data.a[i+2]*=rgb.b;
+      }
+      return;
+    }
     const p = this.part(key);
     if (tint && !p.col) { p.col = new Grow(Float32Array, Math.max(1024, p.pos.n + 9)); p.col.a.fill(1, 0, p.pos.n); p.col.n = p.pos.n; }
     const P = p.pos, U = p.uv; P.room(9); U.room(6); let n = P.n, m = U.n; const pa = P.a, ua2 = U.a;
@@ -107,6 +122,13 @@ class ColourBatch extends Batch {
     g.setAttribute('position', new THREE.BufferAttribute(this.pos.done(), 3)); g.setAttribute('color', new THREE.BufferAttribute(this.col.done(), 3, true));
     g.computeVertexNormals();
     { const nf = g.getAttribute('normal').array, n8 = new Int8Array(nf.length); for (let i = 0; i < nf.length; i++) n8[i] = Math.round(nf[i] * 127); g.setAttribute('normal', new THREE.BufferAttribute(n8, 3, true)); }   // normals as bytes
+    const attrs=g.attributes;
+    const {ids,count}=indexCorners(attrs.position.array,attrs.normal.array,attrs.color.array);
+    g.setIndex(new THREE.BufferAttribute(ids,1));
+    for(const name of ['position','normal','color']){
+      const attr=attrs[name];
+      g.setAttribute(name,new THREE.BufferAttribute(attr.array.slice(0,count*3),3,attr.normalized));
+    }
     this.pos = this.col = null;
     const m = new THREE.Mesh(g, material('fine')); m.name = 'fine'; m.castShadow = castShadow; m.receiveShadow = receiveShadow; return [m];
   }
@@ -163,7 +185,12 @@ export class CellQuads {
 export function instancedByArea(geometry, material, items, name, range, cell = 48) {
   const cells = new Map();
   for (const item of items) { const id = Math.floor(item.x / cell) + ',' + Math.floor(item.z / cell); (cells.get(id) || cells.set(id, []).get(id)).push(item); }
-  return [...cells.entries()].map(([id, list]) => { const [i, j] = id.split(',').map(Number), mesh = instanced(geometry, material, list, name); mesh.userData.cull = { x: (i + 0.5) * cell, z: (j + 0.5) * cell, range: range + cell * 0.71 }; return mesh; });
+  return [...cells.entries()].map(([id, list]) => { const [i, j] = id.split(',').map(Number), mesh = instanced(geometry, material, list, name);
+    // Each group has its own sphere. Three tests it separately for the
+    // main camera, the sun and mirrors; allow for wind-driven foliage.
+    mesh.computeBoundingSphere();mesh.boundingSphere.radius+=1.2;
+    mesh.frustumCulled=true;
+    if(range!=null) mesh.userData.cull = { x: (i + 0.5) * cell, z: (j + 0.5) * cell, range: range + cell * 0.71 }; return mesh; });
 }
 
 // Merges coloured parts into one geometry (for instanced things such as trees and cars).
@@ -229,14 +256,14 @@ export function contactShadows(items, name = 'Contact shadows') {
 // Depth behind a window. The room is one flat picture, but it is drawn as the far wall of a box some metres deep behind the glass: looking in at
 // an angle, the far wall slides sideways as it would in a real room, and the side walls, floor and ceiling come into view. No extra geometry: the
 // fragment shader follows the line of sight into the box. (Needs the roomRect / roomTan / roomSize attributes that CellQuads lays down.)
-export function addRoomDepth(material, { depth = 2.6, shop = false } = {}) {
+export function addRoomDepth(material, { depth = 2.6, shop = false, reveals = false } = {}) {
   material.onBeforeCompile = shader => {
     shader.uniforms.uRoomDepth = { value: depth }; shader.uniforms.uShop = { value: shop ? 1 : 0 };
     shader.vertexShader = 'attribute vec4 roomRect;\nattribute vec3 roomTan;\nattribute vec2 roomSize;\nvarying vec4 vRoomRect;\nvarying vec3 vRoomTan;\nvarying vec2 vRoomSize;\nvarying vec3 vRoomW;\nvarying vec3 vRoomN;\n'
       + shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vRoomRect = roomRect; vRoomTan = roomTan; vRoomSize = roomSize; vRoomW = (modelMatrix * vec4(transformed, 1.0)).xyz; vRoomN = normal;');
     shader.fragmentShader = 'uniform float uRoomDepth;\nuniform float uShop;\nvec3 roomCol; float roomProc;\nfloat rh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\nvarying vec4 vRoomRect;\nvarying vec3 vRoomTan;\nvarying vec2 vRoomSize;\nvarying vec3 vRoomW;\nvarying vec3 vRoomN;\nvec2 roomUv; float roomShade;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
       roomUv = vMapUv; roomShade = 1.0; roomProc = 0.0; roomCol = vec3(1.0);
-      float roomFar = smoothstep(0.05, 0.13, length(fwidth(vRoomW)));   // metres of wall to a pixel: from far off a room is a few pixels, and its depth only shimmers there, so the window goes back to its flat picture
+      float roomPixel=length(fwidth(vRoomW)); float roomFar = smoothstep(0.05, 0.13, roomPixel);   // metres of wall to a pixel: from far off a room is a few pixels, and its depth only shimmers there, so the window goes back to its flat picture
       #ifdef USE_MAP
       { vec3 rd = normalize(vRoomW - cameraPosition); float dz = -dot(rd, normalize(vRoomN));
         if (dz > 0.03 && roomFar < 0.999) { float dx = dot(rd, normalize(vRoomTan)), dy = rd.y; vec2 span = vRoomRect.zw - vRoomRect.xy, wh = max(vRoomSize, vec2(0.05)); vec2 p = clamp((vMapUv - vRoomRect.xy) / span, 0.0, 1.0) * wh;
@@ -255,10 +282,83 @@ export function addRoomDepth(material, { depth = 2.6, shop = false } = {}) {
               // shelves of pastel boxes in every shop, and along a shopping street, where one mostly sees side walls, all the shops looked alike.)
               if (uShop > 0.5) { vec2 sideUv = vRoomRect.xy + vec2(dx > 0.0 ? 1.0 - clamp(hit.z / D, 0.0, 1.0) * 0.5 : clamp(hit.z / D, 0.0, 1.0) * 0.5, clamp(hit.y / wh.y, 0.0, 1.0)) * span; roomCol = texture2D(map, sideUv).rgb * 0.92; }
               else { roomCol = texture2D(map, roomUv).rgb * 0.9 + 0.05; if (hit.y < 0.09) roomCol = vec3(0.30, 0.22, 0.15); } } }
+          ${reveals && !shop ? windowLayers : ''}
         }
+        ${reveals ? `
+        // Occlusion close to the jamb, head and sill, measured in metres.
+        vec2 sizeM=max(vRoomSize,vec2(.05));
+        vec2 local=clamp((vMapUv-vRoomRect.xy)/(vRoomRect.zw-vRoomRect.xy),0.,1.);
+        vec2 edgeM=min(local,1.-local)*sizeM;
+        float jamb=1.-smoothstep(.0,.095,edgeM.x);
+        float head=1.-smoothstep(.0,.19,(1.-local.y)*sizeM.y);
+        float sill=1.-smoothstep(.0,.058,local.y*sizeM.y);
+        roomShade*=(1.-.27*jamb)*(1.-.41*head)*(1.-.16*sill);
+        ` : ''}
         vec4 roomTexel = texture2D(map, roomUv); if (roomProc > 0.5) roomTexel.rgb = roomCol; roomTexel.rgb *= roomShade; vec4 roomFlat = texture2D(map, vMapUv); roomFlat.rgb *= 0.85; diffuseColor *= mix(roomTexel, roomFlat, roomFar); }
       #endif`).replace('#include <emissivemap_fragment>', '#ifdef USE_EMISSIVEMAP\n  totalEmissiveRadiance *= mix((roomProc > 0.5 ? roomCol : texture2D(emissiveMap, roomUv).rgb) * roomShade, texture2D(emissiveMap, vMapUv).rgb * 0.85, roomFar);\n#endif');
+    if(reveals){
+      // Derive one stable seed per opening from the lower left of its
+      // actual quad, not from the repeated atlas index. The interior,
+      // glass border and sash keep independent responses.
+      shader.vertexShader='varying vec2 unitLight;\n'+shader.vertexShader.replace(
+        '#include <project_vertex>', `
+          vec2 aperture=(uv-roomRect.xy)/(roomRect.zw-roomRect.xy);
+          vec3 anchor=position-roomTan*aperture.x*roomSize.x-vec3(0.,aperture.y*roomSize.y,0.);
+          vec3 stable=floor(anchor*4.+.5);
+          unitLight=fract(vec2(dot(stable,vec3(.127,.343,.271)),dot(stable,vec3(.307,.073,.431))));
+          #include <project_vertex>`);
+      shader.fragmentShader='varying vec2 unitLight;\n'+shader.fragmentShader.replace(
+        '#include <opaque_fragment>', `
+          float variation=mix(.61,1.,unitLight.x);
+          vec3 temperature=mix(vec3(1.12,.84,.57),vec3(.85,.972,1.12),unitLight.y);
+          float heightM=clamp((vMapUv.y-vRoomRect.y)/(vRoomRect.w-vRoomRect.y),0.,1.);
+          float ceiling=.74+.26*smoothstep(.04,.73,heightM);
+          float limit=mix(.14,.63,uShop);
+          outgoingLight*=mix(temperature*variation*ceiling,vec3(1.),limit);
+          #include <opaque_fragment>`);
+    }
   };
-  material.customProgramCacheKey = () => 'room-depth-4' + (shop ? '-shop' : '');
+  material.customProgramCacheKey = () => 'room-depth-6' + (shop ? '-shop' : '') + (reveals ? '-reveal' : '');
   return material;
+}
+
+// Partition only the large, static, non-indexed meshes produced by Batch.
+// Triangle centres choose a bin, but bounds use all actual vertices, so even
+// long beams crossing a bin boundary cannot disappear at a frustum edge.
+export function cityBlocks(mesh) {
+  const g=mesh.geometry, p=g.attributes.position;
+  if(p.count<(mesh.name.startsWith('w|')?54000:150000) || g.index || g.groups.length || mesh.material.transparent ||
+     !(mesh.name==='c|colours'||mesh.name.startsWith('w|')))return [mesh];
+  const cell=p.count>900000?46:106;
+  const bins=new Map(), counts=[], ids=new Uint32Array(p.count/3);
+  for(let i=0,j=0;i<p.count;i+=3,j++){
+    const x=Math.floor((p.getX(i)+p.getX(i+1)+p.getX(i+2))/(3*cell));
+    const z=Math.floor((p.getZ(i)+p.getZ(i+1)+p.getZ(i+2))/(3*cell));
+    const key=x*65536+z;
+    let id=bins.get(key);
+    if(id===undefined){id=counts.length;bins.set(key,id);counts.push(0);}
+    ids[j]=id;
+    counts[id]++;
+  }
+  if(counts.length<2)return [mesh];
+  const blocks=counts.map(()=>new THREE.BufferGeometry());
+  // Copy one attribute at a time to limit peak allocation in large cities.
+  for(const name of Object.keys(g.attributes)){
+    const a=g.attributes[name], stride=a.itemSize*3, offsets=new Uint32Array(counts.length);
+    const buffers=counts.map(n=>new a.array.constructor(n*stride));
+    for(let i=0,src=0;i<ids.length;i++){
+      const id=ids[i],dest=buffers[id];
+      let pos=offsets[id];
+      for(let k=0;k<stride;k++)dest[pos++]=a.array[src++];
+      offsets[id]=pos;
+    }
+    blocks.forEach((b,i)=>b.setAttribute(name,new THREE.BufferAttribute(buffers[i],a.itemSize,a.normalized)));
+    g.deleteAttribute(name);
+  }
+  g.dispose();
+  return blocks.map(block=>{
+    const m=new THREE.Mesh(block,mesh.material);
+    m.name=mesh.name;m.castShadow=mesh.castShadow;m.receiveShadow=mesh.receiveShadow;
+    return m;
+  });
 }

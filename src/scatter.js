@@ -1,9 +1,11 @@
+import { waitingRoofs } from './station-square.js';
+import { cycleSites } from './cycle-sites.js';
 // Places trees and street furniture. Positions are chosen from the painted surface classes,
 // so nothing lands inside a building, on water or in the middle of a carriageway. There are many, so they are drawn instanced.
 import * as THREE from 'three';
 import { walkPolyline, distanceField, rng, hash2, strokeLine, pointInPolygon, distToPolyline } from './geo.js';
 import { mergeColored, instanced, Batch, instancedByArea, FineBatch, contactShadows } from './mesh.js';
-import { vendingTexture, foliageTexture, leafCardTexture, shade, stoneTexture, barkTexture, blockWallTexture, plankTexture } from './textures.js';
+import { postBoxTexture, recycleBinTexture, vendingTexture, foliageTexture, sprigAtlas, leafCardTexture, shade, stoneTexture, barkTexture, castConcreteTexture, blockWallTexture, plankTexture } from './textures.js';
 import { C, isRoad } from './surface.js';
 import { addSway, tuftGeometry } from './life.js';
 import { findJunctions } from './junctions.js';
@@ -16,8 +18,8 @@ const cyl = (r0, r1, h, n = 8) => new THREE.CylinderGeometry(r0, r1, h, n);
 // ---------------------------------------------------------------------------
 // Trees. Foliage is a few overlapping lumpy spheres, darker below and lighter above, multiplied by a leaf pattern.
 // ---------------------------------------------------------------------------
-function puff(seed) {
-  const g = new THREE.SphereGeometry(1, 11, 7), p = g.getAttribute('position');
+function puff(seed, around = 11, up = 7) {   // (around, up: how finely it is cut — a conifer has a hundred boughs and each can be coarse)
+  const g = new THREE.SphereGeometry(1, around, up), p = g.getAttribute('position');
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     const k = 0.9 * (1 + 0.24 * Math.sin(x * 3.1 + seed) * Math.sin(y * 2.7 + seed * 1.7) + 0.17 * Math.sin(z * 4.3 + seed * 0.6) * Math.sin(x * 2.2 - seed) + 0.1 * Math.sin(x * 7.3 + seed * 2.1) * Math.sin(z * 6.1 - seed) * Math.sin(y * 5.7));   // lumpier, and a little smaller: the leaf cards make the outline, not the ball
@@ -29,23 +31,33 @@ function puff(seed) {
   return g;
 }
 // Returns { core, fringe }. core is the trunk and the body of the foliage; fringe is "leaf cluster cards" standing on the foliage surface (they break up the outline).
-function treeGeometry(spec) {
+function treeGeometry(spec, layered=false) {
   const [l0, l1 = l0, l2 = l0] = spec.leaves, dark = c => shade(c, -0.28), light = c => { const k = new THREE.Color(c), hsl = k.getHSL({}); return '#' + k.setHSL(hsl.h - 0.006, hsl.s * 0.96, Math.min(0.9, hsl.l * 1.02)).getHexString(); };   // the sunlit top goes slightly yellower and deeper, not whiter (towards white, strong sun washes the colour out)
   const thin = spec.bare ? 1 - spec.bare * 0.6 : 1;                                          // deciduous trees in winter get smaller foliage
   const cards = [], zAxis = new THREE.Vector3(0, 0, 1), dir = new THREE.Vector3(), quat = new THREE.Quaternion(), mix = new THREE.Color();
   const addCards = (c, x, y, z, sx, sy, sz, seed, count = 24) => {
     const random = rng(seed * 17 + 3);
     for (let k = 0; k < count; k++) {
-      const u = random() * 1.5 - 0.5, a = random() * Math.PI * 2, r = Math.sqrt(Math.max(0, 1 - u * u));
+      const u = layered ? random()*2-1 : random() * 1.5 - 0.5, a = random() * Math.PI * 2, r = Math.sqrt(Math.max(0, 1 - u * u));
       dir.set(Math.cos(a) * r, u, Math.sin(a) * r);
-      const out = 0.9 + random() * 0.22, px = x + dir.x * sx * out, py = y + dir.y * sy * out, pz = z + dir.z * sz * out, size = Math.min(sx, sz) * (0.6 + random() * 0.75);   // some sprays stand well out of the mass
+      const out = layered ? .72+.31*random() : 0.9 + random() * 0.22, px = x + dir.x * sx * out, py = y + dir.y * sy * out, pz = z + dir.z * sz * out, size = Math.min(sx, sz) * (layered ? .35+random()*.34 : 0.6 + random() * 0.75);   // some sprays stand well out of the mass
       dir.x += (random() - 0.5) * 0.9; dir.y += (random() - 0.3) * 0.9; dir.z += (random() - 0.5) * 0.9; dir.normalize();
+      if(layered){
+        // Tip outer sprays towards the crown so that the lower leaves
+        // overlap the branches even on the skyline.
+        dir.y*=.42;
+        dir.normalize();
+      }
       quat.setFromUnitVectors(zAxis, dir);
-      const tone = '#' + mix.set(dark(c)).lerp(new THREE.Color(light(c)), 0.35 + 0.65 * (u + 0.5) / 1.5).getHexString();
+      if(layered) quat.multiply(new THREE.Quaternion().setFromAxisAngle(zAxis,random()*Math.PI*2));
+      const tone = '#' + mix.set(dark(c)).lerp(new THREE.Color(light(c)), layered ? .35+.25*u+.4*random() : 0.35 + 0.65 * (u + 0.5) / 1.5).getHexString();
       cards.push({ geometry: new THREE.PlaneGeometry(1, 1), color: tone, matrix: new THREE.Matrix4().compose(new THREE.Vector3(px, py, pz), quat.clone(), new THREE.Vector3(size, size, size)), smooth: true });
     }
   };
-  const leaf = (c, x, y, z, sx, sy, sz, seed) => { addCards(c, x, y, z, sx * thin, sy * thin, sz * thin, seed); return { geometry: puff(seed), gradient: [dark(c), light(c)], matrix: M(x, y, z, sx * thin * 0.93, sy * thin * 0.93, sz * thin * 0.93, 0, seed), smooth: true }; };
+  const coreSize=thin*(layered ? .51 : .93);
+  const leaf = (c, x, y, z, sx, sy, sz, seed) => {
+    addCards(c, x, y, z, sx * thin, sy * thin, sz * thin, seed, layered ? 74 : 24);
+    return { geometry: puff(seed), gradient: [dark(c), light(c)], matrix: M(x, y, z, sx * coreSize, sy * coreSize, sz * coreSize, 0, seed), smooth: true }; };
   // A trunk or branch between two points. Given by its end positions so the joints line up (given by tilt, a bent trunk looked snapped)
   const limb = (a, b, r0, r1, tone = null) => { const from = new THREE.Vector3(...a), to = new THREE.Vector3(...b), d = to.clone().sub(from), h = d.length();
     return { wood: true, geometry: cyl(r1, r0, h * 1.04, r0 > 0.012 ? 10 : 6), gradient: tone ? [tone, tone] : [shade(spec.trunk, -0.2), shade(spec.trunk, 0.12)], matrix: new THREE.Matrix4().compose(from.clone().add(to).multiplyScalar(0.5), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()), new THREE.Vector3(1, 1, 1)), smooth: true }; };
@@ -78,9 +90,20 @@ function treeGeometry(spec) {
         const k = Math.round(((Math.atan2(x, z) / (Math.PI * 2) + 1) % 1) * n * 2) % (n * 2), low = y < -h * 0.25, f = low ? jag[k] : 0.86 + (jag[k] - 0.86) * 0.5;
         p.setXYZ(v, x * f, y - (low && k % 2 === 0 ? h * 0.16 : 0), z * f); }
       g.computeVertexNormals(); return g; };
-    tiers.forEach(([r, h, y], i) => { const n = 9 + (i % 2) * 2; for (let k = 0; k < n; k++) { const a = k / n * Math.PI * 2 + i * 0.4; addCards(shade(i % 2 ? l1 : l0, 0.32), Math.sin(a) * r * 0.92, y - h * 0.52, Math.cos(a) * r * 0.92, r * 0.3, r * 0.2, r * 0.3, i * 10 + k, 2); } });
-    return done([...skeleton([], 0.34, 0.017, 11), limb([0, 0.32, 0], [0, 0.97, 0], 0.014, 0.004, shade(spec.trunk, 0.02)),
-      ...tiers.map(([r, h, y], i) => ({ geometry: skirt(r, h, i), gradient: [dark(i % 2 ? l1 : l0), light(i % 2 ? l1 : l0)], matrix: M(0, y, 0, 1, 1, 1, 0, i * 0.4), smooth: true }))]);
+    // (Those skirts still read as cones stacked on a stick. A conifer is boughs: at each whorl a ring of separate flattened masses that hang a little
+    // at their tips and leave dark gaps between them through which the trunk shows, each with its sprays standing off it; smaller and closer to the
+    // leader as they climb, and never two whorls alike.)
+    const rnd = rng(4241), boughs = [];
+    // (Seen close, the first attempt was cushions with black sprays stuck on them. A bough of a conifer is a flat, long thing: it runs out from the trunk
+    // three or four times as far as it is wide, thin as a plank, dipping towards its tip, and there are many of them in close tiers; the tree as a whole is
+    // narrow — a third as wide as it is tall.)
+    for (let i = 0; i < 14; i++) { const y = 0.22 + i * 0.054, R = 0.205 * Math.pow(1 - i / 14.6, 0.9), n = i < 4 ? 8 : i < 9 ? 7 : i < 12 ? 6 : 4, c0 = i % 2 ? l1 : l0;
+      boughs.push({ geometry: puff(i * 7 + 2, 7, 4), gradient: [dark(dark(c0)), dark(c0)], matrix: M(0, y + 0.01, 0, R * 0.34, 0.035, R * 0.34, 0, i), smooth: true });                     // the shaded mass about the trunk
+      for (let k = 0; k < n; k++) { const a = k / n * Math.PI * 2 + i * 0.83 + (rnd() - 0.5) * 0.4, len = R * (0.5 + rnd() * 0.12), c = shade(c0, (rnd() - 0.5) * 0.14), rr = len * 0.95, x = Math.sin(a) * rr, z = Math.cos(a) * rr, yy = y - len * (0.32 + rnd() * 0.14);
+        boughs.push({ geometry: puff(i * 31 + k * 5 + 1, 7, 4), gradient: [dark(c), light(c)], matrix: M(x, yy, z, len * (0.3 + rnd() * 0.08), 0.014 + R * 0.05, len, 0, a), smooth: true });
+        if (k % 2 === 0) { const x2 = Math.sin(a) * rr * 1.75, z2 = Math.cos(a) * rr * 1.75; boughs.push({ geometry: puff(i * 31 + k * 5 + 3, 7, 4), gradient: [dark(c), light(shade(c, 0.06))], matrix: M(x2, yy - len * 0.2, z2, len * 0.2, 0.012 + R * 0.03, len * 0.42, 0, a), smooth: true }); } } }   // the drooping tip
+    boughs.push({ geometry: puff(99), gradient: [dark(l0), light(l0)], matrix: M(0, 0.985, 0, 0.016, 0.045, 0.016, 0, 3), smooth: true });
+    return done([...skeleton([], 0.34, 0.017, 11), limb([0, 0.32, 0], [0, 0.97, 0], 0.014, 0.004, shade(spec.trunk, 0.02)), ...boughs]);
   }
   if (spec.shape === 'column') return done([                                                // tall narrow trees such as ginkgo
     ...skeleton([[0.02, 0.68, 0.01], [-0.01, 0.85, 0], [0.11, 0.56, 0.05], [-0.1, 0.6, -0.06], [0.03, 0.5, -0.1]], 0.36, 0.019, 3),
@@ -105,6 +128,22 @@ function treeGeometry(spec) {
     leaf(l0, 0, 0.68, 0, 0.3, 0.2, 0.3, 1), leaf(l1, 0.27, 0.6, 0.08, 0.22, 0.16, 0.22, 2), leaf(l2, -0.25, 0.58, -0.12, 0.22, 0.16, 0.22, 3),
     leaf(l1, 0.04, 0.58, 0.27, 0.2, 0.15, 0.2, 4), leaf(l2, -0.05, 0.6, -0.27, 0.2, 0.15, 0.2, 5), leaf(l0, 0.16, 0.8, -0.1, 0.19, 0.13, 0.19, 6), leaf(l1, -0.14, 0.8, 0.1, 0.19, 0.13, 0.19, 7)]);
   if (spec.shape === 'bush') return done([leaf(l0, 0, 0.42, 0, 0.5, 0.42, 0.5, 1), leaf(l1, 0.34, 0.3, 0.12, 0.34, 0.3, 0.34, 2), leaf(l2, -0.28, 0.28, -0.2, 0.32, 0.28, 0.32, 3)]);
+  // Pots are not all one pot. Besides the big terracotta tub: a glazed pot of flowers, the long plastic planter that stands along a wall with a row of
+  // bedding plants in it, and a small tree in a plain black nursery pot.
+  const blooms = (c, pts, r = 0.035) => pts.map(([x, y, z]) => ({ wood: true, geometry: cyl(r * 0.55, r, r * 1.1, 6), color: c, matrix: M(x, y, z) }));
+  if (spec.shape === 'pot2') return done([
+    { wood: true, geometry: cyl(0.2, 0.15, 0.3, 12), gradient: [shade(spec.trunk, -0.18), spec.trunk], matrix: M(0, 0.15, 0), smooth: true }, { wood: true, geometry: cyl(0.215, 0.205, 0.035, 12), color: shade(spec.trunk, 0.06), matrix: M(0, 0.3, 0), smooth: true }, { wood: true, geometry: cyl(0.185, 0.185, 0.016, 12), color: '#3a2c22', matrix: M(0, 0.31, 0) },
+    { wood: true, geometry: cyl(0.2, 0.22, 0.025, 12), color: shade(spec.trunk, -0.25), matrix: M(0, 0.0125, 0) },
+    leaf(l0, 0, 0.46, 0, 0.24, 0.17, 0.24, 4), leaf(l1, 0.08, 0.55, 0.04, 0.15, 0.12, 0.15, 5),
+    ...blooms(spec.flower, [[0.12, 0.6, 0.08], [-0.13, 0.57, 0.05], [0.02, 0.66, -0.1], [-0.05, 0.63, 0.14], [0.17, 0.52, -0.08], [-0.16, 0.5, -0.1], [0.0, 0.68, 0.02], [0.1, 0.5, 0.18]])]);
+  if (spec.shape === 'pot3') return done([
+    { wood: true, geometry: box(0.66, 0.2, 0.22), gradient: [shade(spec.trunk, -0.2), spec.trunk], matrix: M(0, 0.1, 0) }, { wood: true, geometry: box(0.7, 0.03, 0.26), color: shade(spec.trunk, 0.08), matrix: M(0, 0.2, 0) }, { wood: true, geometry: box(0.62, 0.012, 0.18), color: '#3a2c22', matrix: M(0, 0.214, 0) },
+    leaf(l0, -0.2, 0.3, 0, 0.14, 0.11, 0.12, 4), leaf(l1, 0.02, 0.31, 0.01, 0.14, 0.12, 0.12, 5), leaf(l0, 0.22, 0.3, -0.01, 0.14, 0.11, 0.12, 6),
+    ...blooms(spec.flower, [[-0.26, 0.38, 0.04], [-0.16, 0.41, -0.04], [-0.06, 0.39, 0.05], [0.04, 0.42, -0.03], [0.13, 0.39, 0.05], [0.22, 0.41, -0.04], [0.29, 0.37, 0.03], [-0.21, 0.36, -0.07], [0.0, 0.37, 0.08], [0.18, 0.36, 0.08]], 0.03)]);
+  if (spec.shape === 'pot4') return done([
+    { wood: true, geometry: cyl(0.17, 0.13, 0.26, 10), gradient: ['#1d1d1c', '#2e2e2c'], matrix: M(0, 0.13, 0), smooth: true }, { wood: true, geometry: cyl(0.18, 0.175, 0.025, 10), color: '#343432', matrix: M(0, 0.26, 0) }, { wood: true, geometry: cyl(0.155, 0.155, 0.012, 10), color: '#3a2c22', matrix: M(0, 0.262, 0) },
+    ...skeleton([[0, 1.0, 0], [0.14, 0.86, 0.05], [-0.13, 0.84, -0.07], [0.03, 0.82, 0.14], [-0.02, 1.16, -0.03]], 0.5, 0.014, 5),
+    leaf(l0, 0, 1.0, 0, 0.17, 0.15, 0.17, 1), leaf(l1, 0.14, 0.86, 0.05, 0.13, 0.11, 0.13, 2), leaf(l2, -0.13, 0.84, -0.07, 0.13, 0.11, 0.13, 3), leaf(l1, 0.03, 0.82, 0.14, 0.12, 0.1, 0.12, 4), leaf(l0, -0.02, 1.16, -0.03, 0.12, 0.11, 0.12, 5)]);
   if (spec.shape === 'pot') return done([
     { wood: true, geometry: cyl(0.36, 0.27, 0.44, 10), gradient: [shade(spec.trunk, -0.2), spec.trunk], matrix: M(0, 0.22, 0), smooth: true }, { wood: true, geometry: cyl(0.385, 0.37, 0.05, 10), color: shade(spec.trunk, 0.08), matrix: M(0, 0.44, 0), smooth: true }, { wood: true, geometry: cyl(0.33, 0.33, 0.02, 10), color: '#3a2c22', matrix: M(0, 0.455, 0) },
     leaf(l0, 0, 0.74, 0, 0.4, 0.36, 0.4, 4), leaf(l1, 0.16, 0.92, 0.06, 0.24, 0.22, 0.24, 5)]);
@@ -118,20 +157,34 @@ function treeGeometry(spec) {
     leaf(l1, 0.02, 0.59, 0.19, 0.17, 0.15, 0.17, 4), leaf(l2, -0.02, 0.6, -0.19, 0.17, 0.15, 0.17, 5), leaf(l0, 0.03, 0.86, 0.01, 0.17, 0.13, 0.17, 6)]);
 }
 
-export function buildTrees(scene, preset, surface, planters = []) {
-  const spec = preset.trees, grid = surface.grid, half = scene.size / 2, random = rng(scene.buildings.length * 31 + 5);
+export function buildTrees(scene, preset, surface, planters = [], lots = []) {
+  const spec = { ...preset.trees, species: { ...preset.trees.species } }, grid = surface.grid, half = scene.size / 2, random = rng(scene.buildings.length * 31 + 5);
+  const potKinds = ['potted'];
+  if (spec.species.potted) { const p0 = spec.species.potted, mk = (name, shape, trunk, flower, height) => { spec.species[name] = { ...p0, shape, trunk, flower, height }; potKinds.push(name); };   // (the kinds of pot: made here from the preset's one, so a preset need not list them)
+    mk('potted glazed a', 'pot2', '#e4e0d4', '#d8483e', [0.9, 1.25]); mk('potted glazed b', 'pot2', '#5f7d8c', '#f0c53c', [0.9, 1.2]); mk('potted glazed c', 'pot2', '#b5654a', '#e67aa0', [0.8, 1.1]);
+    mk('potted trough a', 'pot3', '#8a5a40', '#e85a7a', [0.95, 1.15]); mk('potted trough b', 'pot3', '#e6e2d6', '#8a6ad0', [0.95, 1.15]); mk('potted trough c', 'pot3', '#5a6b4a', '#f4f1e6', [0.95, 1.15]);
+    mk('potted tree', 'pot4', '#6b5a48', '#ffffff', [0.95, 1.4]); }
   const bySpecies = Object.fromEntries(Object.keys(spec.species).map(k => [k, []]));
   const add = (species, x, z, size = 1, maxSolid = Infinity) => {
     const s = spec.species[species];
     if (!s || Math.abs(x) > half - 1 || Math.abs(z) > half - 1 || surface.railAt(x, z) || surface.parkAt?.(x, z) || scene.clear?.some(q => Math.hypot(x - q.x, z - q.z) < q.r)) return;   // none beside the railway, on a parking lot, or where a landmark keeps the ground clear
     // No tree right on a street corner, whichever rule would plant it: that is where the signal, the stop sign and the mirror stand (a trunk grew
     // through a signal pole), and the corner should be open. A corner is where two roads' edges both pass within two and a half metres.
-    if (species !== 'potted' && species !== 'shrub') { let nearRoads = 0; for (const r of scene.roads) { if (r.bridge || r.kind === 'rail') continue;   /* (paths count too: a signalled corner may be where a promenade meets the road) */ const reach = (r.width || 4) / 2 + (r.sidewalk || 0) + 2.5;
+    if (!species.startsWith('potted') && species !== 'shrub') { let nearRoads = 0; for (const r of scene.roads) { if (r.bridge || r.kind === 'rail') continue;   /* (paths count too: a signalled corner may be where a promenade meets the road) */ const reach = (r.width || 4) / 2 + (r.sidewalk || 0) + 2.5;
         if (r.points.some((q, k) => { if (!k) return false; const a2 = r.points[k - 1], ex = q[0] - a2[0], ez = q[1] - a2[1], t = Math.max(0, Math.min(1, ((x - a2[0]) * ex + (z - a2[1]) * ez) / (ex * ex + ez * ez || 1))); return Math.hypot(x - a2[0] - ex * t, z - a2[1] - ez * t) < reach; }) && ++nearRoads >= 2) return; } }
     const h = (s.height[0] + random() * (s.height[1] - s.height[0])) * size, tone = 0.86 + random() * 0.24, wide = h * (0.9 + random() * 0.25);
-    bySpecies[species].push({ x, y: (species === 'potted' || species === 'shrub' ? surface.heightAt(x, z) : Math.min(surface.heightAt(x, z), ...[[0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]].map(([ox, oz]) => surface.heightAt(x + ox, z + oz) + 0.1))) - 0.04, z, rot: random() * Math.PI * 2, sx: wide, sy: h, sz: wide, color: new THREE.Color(tone, tone, tone * (0.92 + random() * 0.12)) });
+    bySpecies[species].push({ x, y: (species.startsWith('potted') || species === 'shrub' ? surface.heightAt(x, z) : Math.min(surface.heightAt(x, z), ...[[0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]].map(([ox, oz]) => surface.heightAt(x + ox, z + oz) + 0.1))) - 0.04, z, rot: random() * Math.PI * 2, sx: wide, sy: h, sz: wide, color: new THREE.Color(tone, tone, tone * (0.92 + random() * 0.12)) });
+    if(preset.architecturalDetail && h>2.5){
+      const t=bySpecies[species].at(-1),code=hash2(x,z);
+      // The crown and wood use one transform, including during shadow passes.
+      const spread=.87+(code&31)*.012,aspect=.72+((code>>>5)&31)/89;
+      t.sx*=spread;t.sz*=spread*aspect;
+      const u=((code>>>10)&31)*.002-.031,v=((code>>>15)&31)*.002-.031;
+      t.up=[u,Math.sqrt(1-u*u-v*v),v];
+      t.color.multiply(new THREE.Color(.84+((code>>>20)&7)*.033,.88+((code>>>23)&7)*.019,.85+((code>>>26)&7)*.044));
+    }
     // Collision: the trunk for tall trees, the whole plant for shrubs and pots, a little wider for conifers because of the low branches
-    const solid = { bush: [0.42, h * 0.8], pot: [0.34, h * 0.9], cone: [0.11, Infinity] }[s.shape] || [0.036, Infinity];
+    const solid = { bush: [0.42, h * 0.8], pot: [0.34, h * 0.9], pot2: [0.22, h * 0.6], pot3: [0.3, h * 0.4], pot4: [0.17, h * 1.1], cone: [0.11, Infinity] }[s.shape] || [0.036, Infinity];
     const trunk = surface.solids.as('tree').circle(x, z, Math.min(maxSolid, Math.max(0.16, solid[0] * wide)), solid[1]);
     (surface.treeList || (surface.treeList = [])).push({ x, z, height: h, crown: wide, kind: species, solid: trunk.id });   /* for the export: shade and wind need the crown, not the trunk */
   };
@@ -142,6 +195,7 @@ export function buildTrees(scene, preset, surface, planters = []) {
   for (let z = -half + cell / 2; z < half; z += cell) for (let x = -half + cell / 2; x < half; x += cell) {
     const px = x + (random() - 0.5) * cell, pz = z + (random() - 0.5) * cell, name = areaName[grid.at(px, pz)];
     if (!name || random() > (spec.density[name] || 0) * cell * cell) continue;
+    if (name==='lot' && surface.hardAt?.(px,pz)) continue;
     if (!roomy(px, pz, name === 'lot' ? 1.6 : 0.8)) continue;
     // On land the map says nothing about, a tree is a garden tree: it stands near a house. Open ground far from any building stays open (trees used to be
     // sprinkled evenly over it, which turned harbour yards and the bare land around fields into parkland).
@@ -183,27 +237,153 @@ export function buildTrees(scene, preset, surface, planters = []) {
     }
   }
   // 4) trees on the map, trees added by hand, pots by the eaves
+  for (const [x,z] of scene.aerialTrees || []) {
+    if(areaName[grid.at(x,z)]==='lot' && roomy(x,z,1.6) && !surface.deck.at(x,z)) add('broadleaf',x,z,.82);
+  }
   for (const [x, z] of scene.trees || []) add('broadleaf', x, z);
   for (const p of scene.extras?.props || []) if (p.type === 'tree') add(p.species || 'broadleaf', p.x, p.z, p.scale || 1);
   const potted = spec.species.potted ? 'potted' : 'shrub';
-  for (const [x, z] of planters) { const v = grid.at(x, z); if (!(v >= C.ALLEY && v <= C.ARTERIAL)) add(potted, x, z, potted === 'potted' ? 1 : 0.55); }   // no pots on the carriageway
+  for (const [x, z, size = 1] of planters) { const v = grid.at(x, z); if (v >= C.ALLEY && v <= C.ARTERIAL) continue; if (potted !== 'potted') { add(potted, x, z, 0.55 * size); continue; } const hk = hash2(Math.round(x * 7) + 11, Math.round(z * 7) - 5) % 20, kind = hk < 5 ? 'potted' : hk < 14 ? potKinds[1 + (hk - 5) % 6] : hk < 17 ? potKinds[4 + hk % 3] : 'potted tree'; add(kind, x, z, (kind === 'potted' ? 0.62 + (hk % 3) * 0.1 : 1) * size); }   // (the terracotta tub was drawn nearly a metre across at every door; it is now one pot among several, and smaller)   // (size: the pots at a shop front are of all sizes)   // no pots on the carriageway
 
+  // Setback planting. Restrict roots to unpaved land, with clearance on
+  // both sides of the approach. Reuse the normal tree clusters and LODs.
+  if(preset.architecturalDetail && spec.species.broadleaf){
+    const gardenSite=(x,z,r)=>{
+      const type=grid.at(x,z);
+      return (type===C.LOT || type===C.GRASS) && !surface.hardAt?.(x,z) &&
+        !surface.forecourtAt?.(x,z) && !surface.cycleAt?.(x,z) &&
+        !surface.wet.at(x,z) && !surface.deck.at(x,z) &&
+        !surface.solids.hit(x,z,null,r) && roomy(x,z,r);
+    };
+    let gardens=0;
+    for(const lot of lots){
+      const f=lot.front,kind=lot.use||lot.kind;
+      const home=kind==='house'||kind==='townhouse';
+      if(!f||f.len<4.7||(!home&&kind!=='apartment'&&kind!=='office'))continue;
+      const seed=hash2(Math.round(f.x*7),Math.round(f.z*7))>>>0;
+      if(seed%100>=(home?61:27))continue;
+      const offset=Math.min(f.len*.39, Math.max(2.1,f.len*.5-.72));
+      const ax=lot.approach?.x??lot.entry[0],az=lot.approach?.z??lot.entry[1];
+      const sign=seed&256?1:-1;
+      const size=.62+.22*((seed>>11)&31)/31;
+      search: for(const side of [sign,-sign])for(const d of [1.85,1.16,.83]){
+        const x=f.x+side*offset*f.dx+d*f.nx,z=f.z+side*offset*f.dz+d*f.nz;
+        if(Math.abs((x-ax)*f.dx+(z-az)*f.dz)<1.55||!gardenSite(x,z,.55))continue;
+        const n=bySpecies.broadleaf.length;
+        add('broadleaf',x,z,d<1?.56:size);
+        if(n===bySpecies.broadleaf.length)continue;
+        gardens++;
+        if((seed&64)&&spec.species.shrub){
+          const a=x-side*.83*f.dx,b=z-side*.83*f.dz;
+          if(Math.abs((a-ax)*f.dx+(b-az)*f.dz)>1.32&&gardenSite(a,b,.39))add('shrub',a,b,.71,.32);
+        }
+        break search;
+      }
+    }
+    surface.gardenCount=gardens;
+  }
+  if(preset.architecturalDetail){
+    // Understorey grows in small groups at existing trees, never on a
+    // carriageway, promenade, paved forecourt or path across the grass.
+    let groves=0;
+    const shadePlants=(surface.treeList||[]).filter(q=>q.height>3.4);
+    if(spec.species.shrub)for(const tree of shadePlants){
+      if(groves>=Math.min(180,Math.ceil(scene.size*.36)))break;
+      const {x,z}=tree, seed=hash2(x,z),kind=grid.at(x,z);
+      if(kind!==C.WOOD && kind!==C.GRASS && kind!==C.LOT)continue;
+      if((seed%100)>(kind===C.WOOD?55:kind===C.GRASS?35:19))continue;
+      const angle=(seed>>>6)%360*Math.PI/180;
+      for(let k=0;k<2+(seed%2);k++){
+        const d=1.03+((seed>>>(4+k*4))&15)*.06,theta=angle+k*.72;
+        const px=x+d*Math.cos(theta),pz=z+d*Math.sin(theta);
+        if(grid.at(px,pz)!==kind || surface.hardAt?.(px,pz) || surface.forecourtAt?.(px,pz) ||
+          surface.deck.at(px,pz)||surface.wet.at(px,pz)||surface.cycleAt?.(px,pz)||
+          !roomy(px,pz,.58)||surface.solids.hit(px,pz,null,.5))continue;
+        const n=bySpecies.shrub.length;
+        add('shrub',px,pz,.38+.32*((seed>>>(k*5))&31)/31,.27);
+        groves+=bySpecies.shrub.length-n;
+      }
+    }
+    surface.groves=groves;
+    for(const {x,z,dx,dz,rank,low} of surface.stationSquare?.beds||[]){
+      const kind=rank%3===1&&spec.species.zelkova?'zelkova':'broadleaf';
+      if(!low) add(kind,x,z,.79+((rank>>>6)%15)/78);
+      for(const k of (low?[-1.58,-.8,0,.8,1.58]:[-1.62,-.86,.86,1.62])){
+        const n=bySpecies.shrub?.length;
+        add('shrub',x+k*dx,z+k*dz,.42+random()*.29,.29);
+        if(bySpecies.shrub?.length>n)bySpecies.shrub[n].y+=.26;
+      }
+    }
+  }
   const group = new THREE.Group(); group.name = 'Trees';
   const material = addSway(new THREE.MeshStandardMaterial({ vertexColors: true, map: foliageTexture(), roughness: 1 }), { strength: 0.034, flutter: 0.007 });
   const barkMaterial = addSway(new THREE.MeshStandardMaterial({ vertexColors: true, map: barkTexture(), roughness: 1 }), { strength: 0.034, flutter: 0.007 });
-  const cardMaterial = addSway(new THREE.MeshStandardMaterial({ vertexColors: true, map: leafCardTexture(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 1 }), { strength: 0.034, flutter: 0.022 });
+  const cardMaterial = addSway(new THREE.MeshStandardMaterial({ vertexColors: true, map: preset.architecturalDetail ? sprigAtlas() : leafCardTexture(), alphaTest: preset.architecturalDetail ? .36 : .45, side: THREE.DoubleSide, roughness: 1 }), { strength: 0.034, flutter: 0.022 });
   let count = 0;
-  { const under = []; for (const [species, items] of Object.entries(bySpecies)) { const sp = spec.species[species], small = sp.shape === 'pot' || sp.shape === 'bush';
+  { const under = []; for (const [species, items] of Object.entries(bySpecies)) { const sp = spec.species[species], small = sp.shape.startsWith('pot') || sp.shape === 'bush';
       for (const t of items) { const r = small ? 0.62 * t.sx : Math.min(2.4, 0.6 + 0.2 * t.sx); const hx = (surface.heightAt(t.x + r, t.z) - surface.heightAt(t.x - r, t.z)) / (2 * r), hz = (surface.heightAt(t.x, t.z + r) - surface.heightAt(t.x, t.z - r)) / (2 * r), n = Math.hypot(hx, hz, 1);
         under.push({ x: t.x, y: surface.heightAt(t.x, t.z), z: t.z, rx: r, up: [-hx / n, 1 / n, -hz / n] }); } }   // the soft shadow lies on the slope (level, it stood out of a hillside as a black ellipse)
     if (under.length) group.add(contactShadows(under, 'Contact shadows (plants)')); }
+  if(preset.architecturalDetail) {
+    // Use the directional irradiance after shadow sampling. A leaf facing
+    // away from the sun can transmit light even when Lambert diffuse is zero.
+    const lights=THREE.ShaderChunk.lights_fragment_begin.replace(
+      /(getDirectionalLightInfo\([\s\S]*?)(RE_Direct\()/,
+      '$1leafSun += directLight.color * (.055 + .32 * max(0.,-dot(normal,directLight.direction))) * (.43 + .57 * pow(max(0.,dot(-geometryViewDir,directLight.direction)),3.));\n$2'
+    );
+    const sway=cardMaterial.onBeforeCompile, key=cardMaterial.customProgramCacheKey;
+    cardMaterial.customProgramCacheKey=()=>key()+'-leaf-sun3';
+    cardMaterial.onBeforeCompile=shader=>{
+      sway(shader);
+      shader.vertexShader='varying vec2 treeVariation;\n'+shader.vertexShader.replace('#include <project_vertex>',`
+        treeVariation=vec2(position.y,.5);
+        #ifdef USE_INSTANCING
+          treeVariation.y=fract(sin(dot(instanceMatrix[3].xz,vec2(.57,3.8)))*4096.);
+        #endif
+        #include <project_vertex>`);
+      shader.fragmentShader='varying vec2 treeVariation;\n'+shader.fragmentShader
+        .replace('#include <lights_fragment_begin>', 'vec3 leafSun=vec3(0.);\n'+lights)
+        .replace('#include <opaque_fragment>',`
+          float outer=smoothstep(.24,.92,treeVariation.x);
+          // Cooler shaded inner growth, warmer tips in direct light.
+          float tip=outer*smoothstep(.02,.28,leafSun.g);
+          outgoingLight*=mix(vec3(.85,.94,1.01),vec3(1.14,1.05,.91),tip);
+          vec3 leafTint=mix(vec3(.94,.99,1.07),vec3(1.23,1.,.79),treeVariation.y);
+          outgoingLight+=reflectedLight.indirectDiffuse*vec3(.46,.53,.49);
+          outgoingLight+=diffuseColor.rgb*leafSun*vec3(1.42,1.09,.47)*(.43+.57*outer);
+          outgoingLight*=leafTint*(.75+.32*outer);
+          #include <opaque_fragment>`);
+    };
+  }
   for (const [species, items] of Object.entries(bySpecies)) if (items.length) {
-    const { core, trunk, fringe } = treeGeometry(spec.species[species]);
+    const { core, trunk, fringe } = treeGeometry(spec.species[species],preset.architecturalDetail && spec.species[species].height[1]>2.5);
     // pots and shrubs are small: split by area and drawn only within 110 m. Trees are always drawn.
-    const small = spec.species[species].shape === 'pot' || spec.species[species].shape === 'bush', place = (g, m, name) => small ? group.add(...instancedByArea(g, m, items, name, 110)) : group.add(instanced(g, m, items, name));
+    const small = spec.species[species].shape.startsWith('pot') || spec.species[species].shape === 'bush', place = (g, m, name) => small ? group.add(...instancedByArea(g, m, items, name, 110)) :
+      preset.architecturalDetail && items.length*g.attributes.position.count>96000 ?
+        group.add(...instancedByArea(g,m,items,name,null,110)) : group.add(instanced(g,m,items,name));
     if (core) place(core, material, 'Tree ' + species);
     if (trunk) place(trunk, barkMaterial, 'Trunk ' + species);
-    if (fringe) place(fringe, cardMaterial, 'Leaves ' + species);
+    if(fringe && preset.architecturalDetail){
+      // Each non-indexed plane contributes two triangles. Vary the spray
+      // without another material, draw call or wind animation.
+      const uv=fringe.attributes.uv;
+      for(let i=0;i<uv.count;i++){
+        const tile=Math.floor(i/6)%4;
+        uv.setXY(i,(uv.getX(i)+(tile%2))*.5,(uv.getY(i)+(tile>>1))*.5);
+      }
+    }
+    if (fringe) {
+      const start=group.children.length;
+      place(fringe, cardMaterial, 'Leaves ' + species);
+      if(preset.architecturalDetail){
+        // Match the main pass wind so sun flecks follow moving branches.
+        const depth=addSway(new THREE.MeshDepthMaterial({
+          depthPacking:THREE.RGBADepthPacking, map:cardMaterial.map,
+          alphaTest:cardMaterial.alphaTest, side:THREE.DoubleSide
+        }),{strength:.034,flutter:.022});
+        for(let i=start;i<group.children.length;i++) group.children[i].customDepthMaterial=depth;
+      }
+    }
     count += items.length;
   }
   group.userData.count = count;
@@ -466,7 +646,7 @@ function guardrail() {                                                          
 export function buildLotEdges(scene, preset, surface, lots = []) {
   const snowy = preset.conditions?.weather === 'snow';
   const spec = preset.props.lotEdge, group = new THREE.Group(); group.name = 'Lot edges';
-  if (!spec || !lots.length) return group;
+  if (!spec || (!lots.length&&!surface.sites?.hedges.length)) return group;
   const cellSize = 14, hash = new Map(), keyOf = (x, z) => Math.floor(x / cellSize) + ',' + Math.floor(z / cellSize);
   lots.forEach((lot, id) => { lot.id = id; const k = keyOf(lot.x, lot.z); (hash.get(k) || hash.set(k, []).get(k)).push(lot); });
   const nearest = (x, z) => {
@@ -487,7 +667,8 @@ export function buildLotEdges(scene, preset, surface, lots = []) {
       let run = [], runLot = null;
       const flush = () => {
         if (run.length >= 3 && runLot) {
-          const st = styles[names[(runLot.seed >>> 3) % names.length]] || styles.block;
+          const garden=runLot.recessed && runLot.front;
+          const st = garden ? { h:1.06, t:.09 } : styles[names[(runLot.seed >>> 3) % names.length]] || styles.block;
           for (let i = 1; i < run.length; i++) {
             const [ax, az] = run[i - 1], [bx, bz] = run[i], len = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / len, dz = (bz - az) / len, ya = surface.heightAt(ax, az), yb = surface.heightAt(bx, bz), y = Math.min(ya, yb), top = Math.max(ya, yb) + st.h;
             // built on a slant between the ground heights at both ends, so it does not step on a slope
@@ -496,30 +677,49 @@ export function buildLotEdges(scene, preset, surface, lots = []) {
               for (const s2 of [-1, 1]) batch.quad(key, c(ax, az, ya + h1, s2), c(bx, bz, yb + h1, s2), c(bx, bz, yb + h0, s2), c(ax, az, ya + h0, s2), [0, 0, u, (h1 - h0) / 1.6]);
               batch.quad(key, c(ax, az, ya + h1, -1), c(bx, bz, yb + h1, -1), c(bx, bz, yb + h1, 1), c(ax, az, ya + h1, 1), [0, 0, u, t * 2 / 1.6]);
             };
-            if (st === styles.hedge) {
-              // A hedge is rounded: narrower at the foot, bulging at the sides, domed on top, and a little uneven along its length
-              const ha = st.h + bump(ax, az), hb = st.h + bump(bx, bz), prof = [[0.8, -0.2, -0.2], [1.12, 0.3, 0.3], [1.15, ha * 0.62, hb * 0.62], [0.85, ha * 0.9, hb * 0.9], [0.35, ha + 0.02, hb + 0.02]], u = len / 1.6;
-              for (const s2 of [-1, 1]) for (let k = 0; k + 1 < prof.length; k++) { const [w0, a0, b0] = prof[k], [w1, a1, b1] = prof[k + 1], o0 = st.t * w0 * s2, o1 = st.t * w1 * s2;
-                batch.quad('hedge', [ax - dz * o1, ya + a1, az + dx * o1], [bx - dz * o1, yb + b1, bz + dx * o1], [bx - dz * o0, yb + b0, bz + dx * o0], [ax - dz * o0, ya + a0, az + dx * o0], [0, k * 0.3, u, k * 0.3 + 0.3], [0.62 + k * 0.1, 0.62 + k * 0.1, 0.52 + k * 0.1, 0.52 + k * 0.1]); }
-              // In snow the hedge carries it too: a white cap along the top, a little wider than the hedge and rounded down at the edges. (The roofs and
-              // trees were white and the hedges stood bright green among them.)
-              if (snowy) { const w = st.t * 0.95, L = (o, h) => [[ax - dz * o, ya + ha + h, az + dx * o], [bx - dz * o, yb + hb + h, bz + dx * o]];
-                const rows = [L(-w, -0.1), L(-w * 0.7, 0.05), L(0, 0.09), L(w * 0.7, 0.05), L(w, -0.1)]; for (let q = 0; q < 4; q++) batch.quad('hedgesnow', rows[q][0], rows[q][1], rows[q + 1][1], rows[q + 1][0]); }
-              // Sprays of leaves stand out all over it, as on the trees: without them the hedge was a smooth green loaf with a blurred picture on it.
-              { const n = Math.max(3, Math.round(len * 5)); for (let q = 0; q < n; q++) { const r1 = (hash2(Math.round(ax * 31) + q * 7, Math.round(az * 29) - q * 3) % 1000) / 1000, r2 = (hash2(Math.round(az * 37) - q * 5, Math.round(ax * 23) + q * 11) % 1000) / 1000, r3 = (hash2(q * 13 + Math.round(ax * 17), q * 19 + Math.round(az * 41)) % 1000) / 1000;
-                  const t = (q + r1) / n, cx0 = ax + (bx - ax) * t, cz0 = az + (bz - az) * t, gy = ya + (yb - ya) * t, hh = ha + (hb - ha) * t, s2 = r2 < 0.5 ? -1 : 1, top = r3 > 0.62;
-                  const hy = top ? hh - 0.04 : 0.18 + r3 * (hh - 0.2) / 0.62, out = top ? st.t * (r2 - 0.5) * 1.2 : st.t * (hy > hh * 0.75 ? 0.9 : 1.12) * s2, px = cx0 - dz * out, pz = cz0 + dx * out, py = gy + hy;
-                  const sz = 0.2 + r1 * 0.16, ox = top ? 0 : -dz * s2, oz = top ? 0 : dx * s2, lean = top ? 1 : 0.45, ang = r1 * 6.283, tx = top ? Math.cos(ang) : dx, tz = top ? Math.sin(ang) : dz;
-                  batch.quad('hedgecard', [px - tx * sz + ox * sz * 0.9, py + sz * lean * (top ? 0.9 : 1), pz - tz * sz + oz * sz * 0.9], [px + tx * sz + ox * sz * 0.9, py + sz * lean * (top ? 0.9 : 1), pz + tz * sz + oz * sz * 0.9], [px + tx * sz - ox * 0.05, py - sz * 0.35, pz + tz * sz - oz * 0.05], [px - tx * sz - ox * 0.05, py - sz * 0.35, pz - tz * sz - oz * 0.05], [0, 0, 1, 1]); } }
-              // The two ends of a hedge are closed and rounded like the sides. (They were left open, so from the end you looked into a hollow green tunnel.)
-              for (const [isEnd, ex, ez, ey, col, sg] of [[i === 1, ax, az, ya, 1, -1], [i === run.length - 1, bx, bz, yb, 2, 1]]) if (isEnd) {
-                const pt = (k, s2) => { const w = prof[k][0], e = st.t * 0.9 * (w - 1.15) * sg /* drawn in at the foot and the top, never out past the end of the run (where a gutter or a gate may be) */; return [ex - dz * st.t * w * s2 + dx * e, ey + prof[k][col], ez + dx * st.t * w * s2 + dz * e]; };
-                for (let k = 0; k + 1 < prof.length; k++) batch.quad('hedge', pt(k + 1, -1), pt(k + 1, 1), pt(k, 1), pt(k, -1), [0, k * 0.3, st.t * 2 / 1.6, k * 0.3 + 0.3], [0.6 + k * 0.1, 0.6 + k * 0.1, 0.5 + k * 0.1, 0.5 + k * 0.1]);
-                for (const s2 of [-1, 1]) for (let k = 0; k + 1 < prof.length; k++) { const w0 = prof[k][0], w1 = prof[k + 1][0];                         // the corner pieces that join the rounded end to the sides
-                  batch.quad('hedge', pt(k + 1, s2), [ex - dz * st.t * w1 * s2, ey + prof[k + 1][col], ez + dx * st.t * w1 * s2], [ex - dz * st.t * w0 * s2, ey + prof[k][col], ez + dx * st.t * w0 * s2], pt(k, s2), [0, k * 0.3, 0.12, k * 0.3 + 0.3], [0.6 + k * 0.1, 0.6 + k * 0.1, 0.5 + k * 0.1, 0.5 + k * 0.1]); }
-                { const k = prof.length - 1, o = st.t * 0.35; batch.quad('hedge', pt(k, -1), pt(k, 1), [ex - dz * o, ey + prof[k][col], ez + dx * o], [ex + dz * o, ey + prof[k][col], ez - dx * o], [0, 0, 0.2, 0.2], [1, 1, 1, 1]); }
+            if (garden) {
+              wall('cast',st.t,-.18,st.h);
+              wall('c|#858078',st.t+.008,st.h,st.h+.024);
+              const rand=rng(hash2(Math.round(ax*31),Math.round(az*31)));
+              const nx=run[i][2],nz=run[i][3];
+              // Keep the bed inside the setback on the house side of the pavement.
+              for(let j=0;j<28;j++) {
+                const t=rand(), a=rand()*Math.PI*2, r=.12+.14*rand();
+                const h=.09+.23*rand(), out=.18+.14*rand();
+                const x=ax+(bx-ax)*t-nx*out, z=az+(bz-az)*t-nz*out, y=ya+(yb-ya)*t+h;
+                const tx=Math.cos(a)*r,tz=Math.sin(a)*r;
+                batch.quad('garden',[x-tx,y-r,z-tz],[x+tx,y-r,z+tz],
+                  [x+tx+tz*.55,y+r,z+tz-tx*.55],[x-tx+tz*.55,y+r,z-tz-tx*.55]);
               }
-              { const o = st.t * 0.35; batch.quad('hedge', [ax + dz * o, ya + ha + 0.02, az - dx * o], [bx + dz * o, yb + hb + 0.02, bz - dx * o], [bx - dz * o, yb + hb + 0.02, bz + dx * o], [ax - dz * o, ya + ha + 0.02, az + dx * o], [0, 0, u, 0.2], [1, 1, 1, 1]); }
+              if(i===1 || i===run.length-1){
+                const x=(ax+bx)/2,z=(az+bz)/2, y=(ya+yb)/2;
+                const plate=(key,h,off,w,l,d)=>fine.box(key,x-nx*off,y+h,z-nz*off,dx,dz,w,l,d);
+                const a=runLot.entry;
+                if(Math.hypot(x-a[0],z-a[1])<4.7){
+                  plate('c|#343333',.76,.14,.216,.141,.069);
+                  plate('c|#151619',.82,.218,.17,.016,.012);
+                  plate('c|#68625d',.85,.224,.19,.009,.028);
+                  plate('c|#202125',.99,.11,.051,.065,.027);
+                } else {
+                  const px=x+nx*.37,pz=z+nz*.37;
+                  if((px-garden.x)*garden.nx+(pz-garden.z)*garden.nz>.78){
+                    for(let k=0;k<3;k++){
+                      const ox=(k-1)*.14;
+                      fine.prism('c|#594535',px+dx*ox,y,y+2.28+k*.42,pz+dz*ox,.042,6,.017);
+                    }
+                    for(let k=0;k<230;k++){
+                      const a=rand()*Math.PI*2, r=Math.sqrt(rand()), h=rand()*2-1;
+                      const w=.22+rand()*.23, t=r*Math.sqrt(1-h*h);
+                      const xx=px+Math.sin(a)*t*1.21,zz=pz+Math.cos(a)*t*.92,yy=y+2.76+h*1.39;
+                      const bx=Math.sin(k*2.4)*w,bz=Math.cos(k*2.4)*w;
+                      batch.quad('garden',[xx-bx,yy-w,zz-bz],[xx+bx,yy-w,zz+bz],
+                        [xx+bx+bz,yy+w,zz+bz-bx],[xx-bx+bz,yy+w,zz-bz-bx]);
+                    }
+                  }
+                }
+              }
+            } else if (st === styles.hedge) {
+              hedgeSpan(st,ax,az,bx,bz,ya,yb,dx,dz,len,i===1,i===run.length-1);
             } else if (st === styles.fence) {
               // An open metal fence: a top and a bottom rail, thin uprights between them, and a post at each joint, on a low concrete footing
               const mid = [(ax + bx) / 2, (az + bz) / 2], ym = (ya + yb) / 2, metal = `c|${st.color}`;
@@ -532,10 +732,26 @@ export function buildLotEdges(scene, preset, surface, lots = []) {
               if (st.cap) wall(`c|${st.cap}`, st.t + 0.025, st.h, st.h + 0.06);
               if (st === styles.wood) { fine.box(`c|${shade(st.color, -0.2)}`, ax, ya + st.h / 2, az, dx, dz, 0.05, st.h / 2 + 0.04, 0.05); const mid = [(ax + bx) / 2, (az + bz) / 2]; for (const yy of [0.25, st.h - 0.2]) fine.box(`c|${shade(st.color, -0.12)}`, mid[0] - dz * 0.045, (ya + yb) / 2 + yy, mid[1] + dx * 0.045, dx, dz, len / 2, 0.035, 0.018); }
             }
-            surface.solids.as((st === styles.hedge ? 'hedge' : st === styles.block ? 'wall' : 'fence')).segment(ax, az, bx, bz, st.t + 0.04, st.h, Math.max(ya, yb));
+            surface.solids.as((st === styles.hedge ? 'hedge' : (garden || st === styles.block) ? 'wall' : 'fence')).segment(ax, az, bx, bz, st.t + 0.04, st.h, Math.max(ya, yb));
             count++;
           }
           if (st.cap) for (const [x, z] of [run[0], run.at(-1)]) { const y = surface.heightAt(x, z); fine.box(`c|${st.cap}`, x, y + 0.65, z, 1, 0, 0.13, 0.7, 0.13); surface.solids.as('wall').circle(x, z, 0.16, 1.35); }       // gate posts
+          // Where the run stops for the way in to the house: a gate pillar with its cap, the name plate and the letter slot, and one leaf of a barred gate standing a little open
+          for (const [x, z, nx, nz] of [run[0], run.at(-1)]) {
+            const ex = runLot.entry[0] - x, ez = runLot.entry[1] - z, d = Math.hypot(ex, ez);
+            if (d > 3.4 || d < 1.0) continue;
+            const y = surface.heightAt(x, z), ux = ex / d, uz = ez / d, k = runLot.seed >>> 5, stone = ['#b9b5aa', '#a8a39a', '#c9c2b2', '#8c8780'][k % 4], iron = ['#2b2d2f', '#3b3026', '#22313a', '#e8e6df'][(k >>> 2) % 4];
+            fine.box(`c|${stone}`, x, y + 0.68, z, ux, uz, 0.17, 0.72, 0.17); fine.box(`c|${shade(stone, -0.16)}`, x, y + 1.43, z, ux, uz, 0.21, 0.035, 0.21); fine.box(`c|${shade(stone, -0.08)}`, x, y + 0.03, z, ux, uz, 0.2, 0.08, 0.2);
+            fine.box('c|#ece6d6', x - nx * 0.172, y + 1.2, z - nz * 0.172, ux, uz, 0.085, 0.036, 0.005); fine.box('c|#2e2a26', x - nx * 0.176, y + 1.2, z - nz * 0.176, ux, uz, 0.05, 0.012, 0.003);     // the name plate
+            fine.box('c|#8d9296', x - nx * 0.172, y + 0.98, z - nz * 0.172, ux, uz, 0.11, 0.035, 0.006); fine.box('c|#1c1e20', x - nx * 0.177, y + 0.985, z - nz * 0.177, ux, uz, 0.085, 0.008, 0.003);  // the letter slot
+            surface.solids.as('wall').circle(x, z, 0.2, 1.45);
+            const L = Math.min(d - 0.35, 1.1), th = 0.42, gx = ux * Math.cos(th) + nx * Math.sin(th), gz = uz * Math.cos(th) + nz * Math.sin(th), cx = x + ux * 0.15 + gx * (L / 2 + 0.03), cz = z + uz * 0.15 + gz * (L / 2 + 0.03), key = `c|${iron}`;
+            if (L < 0.5) continue;
+            for (const h of [0.14, 1.02, 1.16]) fine.box(key, cx, y + h, cz, gx, gz, L / 2, 0.016, 0.013);                                  // rails
+            for (const t of [-1, 1]) fine.box(key, cx + gx * t * L / 2, y + 0.62, cz + gz * t * L / 2, gx, gz, 0.017, 0.58, 0.017);         // stiles
+            for (let i = 1, n = Math.round(L / 0.1); i < n; i++) { const t = -L / 2 + L * i / n; fine.box(key, cx + gx * t, y + 0.58, cz + gz * t, gx, gz, 0.007, 0.44, 0.007); }   // bars
+            fine.box('c|#b9a36a', cx + gx * (L / 2 - 0.05) - nx * 0.02, y + 0.92, cz + gz * (L / 2 - 0.05) - nz * 0.02, gx, gz, 0.035, 0.012, 0.02);     // the handle
+          }
         }
         run = []; runLot = null;
       };
@@ -545,21 +761,76 @@ export function buildLotEdges(scene, preset, surface, lots = []) {
         if (Math.abs(px) < half && Math.abs(pz) < half && grid.at(px, pz) === C.LOT && grid.at(px + nx * 1.6, pz + nz * 1.6) === C.LOT && grid.at(px - nx * 0.4, pz - nz * 0.4) !== C.BUILDING
           && !surface.deck.at(px, pz) && !junctions.near(x, z, 2.5) && !railLines.some(pts => distToPolyline(px, pz, pts) < 5.5) && !surface.parkAt?.(px + nx * 1.2, pz + nz * 1.2) && !surface.parkAt?.(px, pz)) {      // no wall across the mouth of a parking lot
           lot = nearest(px, pz);
+          // Leave the path to a recessed entrance open even if the house sits
+          // several metres behind its front fence.
+          if (lot?.recessed && lot.front) {
+            const a=px-lot.entry[0], b=pz-lot.entry[1], f=lot.front;
+            if (a*f.nx+b*f.nz>=-.25 && Math.abs(a*f.dx+b*f.dz)<1.65) lot=null;
+          }
           if (lot && (!spec.kinds.includes(lot.kind) || Math.hypot(lot.entry[0] - px, lot.entry[1] - pz) < 1.7)) lot = null;
         }
         if (!lot || (runLot && lot !== runLot)) flush();
-        if (lot) { runLot = lot; run.push([px, pz]); }
+        if (lot) { runLot = lot; run.push([px, pz, nx, nz]); }
       }
       flush();
     }
   }
+  function hedgeSpan(st,ax,az,bx,bz,ya,yb,dx,dz,len,first,last){
+    // A hedge is rounded: narrower at the foot, bulging at the sides, domed on top, and a little uneven along its length
+    const ha = st.h + bump(ax, az), hb = st.h + bump(bx, bz), prof = [[0.8, -0.2, -0.2], [1.12, 0.3, 0.3], [1.15, ha * 0.62, hb * 0.62], [0.85, ha * 0.9, hb * 0.9], [0.35, ha + 0.02, hb + 0.02]], u = len / 1.6;
+    for (const s2 of [-1, 1]) for (let k = 0; k + 1 < prof.length; k++) { const [w0, a0, b0] = prof[k], [w1, a1, b1] = prof[k + 1], o0 = st.t * w0 * s2, o1 = st.t * w1 * s2;
+      batch.quad('hedge', [ax - dz * o1, ya + a1, az + dx * o1], [bx - dz * o1, yb + b1, bz + dx * o1], [bx - dz * o0, yb + b0, bz + dx * o0], [ax - dz * o0, ya + a0, az + dx * o0], [0, k * 0.3, u, k * 0.3 + 0.3], [0.62 + k * 0.1, 0.62 + k * 0.1, 0.52 + k * 0.1, 0.52 + k * 0.1]); }
+    // In snow the hedge carries it too: a white cap along the top, a little wider than the hedge and rounded down at the edges. (The roofs and
+    // trees were white and the hedges stood bright green among them.)
+    if (snowy) { const w = st.t * 0.95, L = (o, h) => [[ax - dz * o, ya + ha + h, az + dx * o], [bx - dz * o, yb + hb + h, bz + dx * o]];
+      const rows = [L(-w, -0.1), L(-w * 0.7, 0.05), L(0, 0.09), L(w * 0.7, 0.05), L(w, -0.1)]; for (let q = 0; q < 4; q++) batch.quad('hedgesnow', rows[q][0], rows[q][1], rows[q + 1][1], rows[q + 1][0]); }
+    // Sprays of leaves stand out all over it, as on the trees: without them the hedge was a smooth green loaf with a blurred picture on it.
+    { const n = Math.max(3, Math.round(len * 5)); for (let q = 0; q < n; q++) { const r1 = (hash2(Math.round(ax * 31) + q * 7, Math.round(az * 29) - q * 3) % 1000) / 1000, r2 = (hash2(Math.round(az * 37) - q * 5, Math.round(ax * 23) + q * 11) % 1000) / 1000, r3 = (hash2(q * 13 + Math.round(ax * 17), q * 19 + Math.round(az * 41)) % 1000) / 1000;
+        const t = (q + r1) / n, cx0 = ax + (bx - ax) * t, cz0 = az + (bz - az) * t, gy = ya + (yb - ya) * t, hh = ha + (hb - ha) * t, s2 = r2 < 0.5 ? -1 : 1, top = r3 > 0.62;
+        const hy = top ? hh - 0.04 : 0.18 + r3 * (hh - 0.2) / 0.62, out = top ? st.t * (r2 - 0.5) * 1.2 : st.t * (hy > hh * 0.75 ? 0.9 : 1.12) * s2, px = cx0 - dz * out, pz = cz0 + dx * out, py = gy + hy;
+        const sz = 0.2 + r1 * 0.16, ox = top ? 0 : -dz * s2, oz = top ? 0 : dx * s2, lean = top ? 1 : 0.45, ang = r1 * 6.283, tx = top ? Math.cos(ang) : dx, tz = top ? Math.sin(ang) : dz;
+        batch.quad('hedgecard', [px - tx * sz + ox * sz * 0.9, py + sz * lean * (top ? 0.9 : 1), pz - tz * sz + oz * sz * 0.9], [px + tx * sz + ox * sz * 0.9, py + sz * lean * (top ? 0.9 : 1), pz + tz * sz + oz * sz * 0.9], [px + tx * sz - ox * 0.05, py - sz * 0.35, pz + tz * sz - oz * 0.05], [px - tx * sz - ox * 0.05, py - sz * 0.35, pz - tz * sz - oz * 0.05], [0, 0, 1, 1]); } }
+    // The two ends of a hedge are closed and rounded like the sides. (They were left open, so from the end you looked into a hollow green tunnel.)
+    for (const [isEnd, ex, ez, ey, col, sg] of [[first, ax, az, ya, 1, -1], [last, bx, bz, yb, 2, 1]]) if (isEnd) {
+      const pt = (k, s2) => { const w = prof[k][0], e = st.t * 0.9 * (w - 1.15) * sg /* drawn in at the foot and the top, never out past the end of the run (where a gutter or a gate may be) */; return [ex - dz * st.t * w * s2 + dx * e, ey + prof[k][col], ez + dx * st.t * w * s2 + dz * e]; };
+      for (let k = 0; k + 1 < prof.length; k++) batch.quad('hedge', pt(k + 1, -1), pt(k + 1, 1), pt(k, 1), pt(k, -1), [0, k * 0.3, st.t * 2 / 1.6, k * 0.3 + 0.3], [0.6 + k * 0.1, 0.6 + k * 0.1, 0.5 + k * 0.1, 0.5 + k * 0.1]);
+      for (const s2 of [-1, 1]) for (let k = 0; k + 1 < prof.length; k++) { const w0 = prof[k][0], w1 = prof[k + 1][0];                         // the corner pieces that join the rounded end to the sides
+        batch.quad('hedge', pt(k + 1, s2), [ex - dz * st.t * w1 * s2, ey + prof[k + 1][col], ez + dx * st.t * w1 * s2], [ex - dz * st.t * w0 * s2, ey + prof[k][col], ez + dx * st.t * w0 * s2], pt(k, s2), [0, k * 0.3, 0.12, k * 0.3 + 0.3], [0.6 + k * 0.1, 0.6 + k * 0.1, 0.5 + k * 0.1, 0.5 + k * 0.1]); }
+      { const k = prof.length - 1, o = st.t * 0.35; batch.quad('hedge', pt(k, -1), pt(k, 1), [ex - dz * o, ey + prof[k][col], ez + dx * o], [ex + dz * o, ey + prof[k][col], ez - dx * o], [0, 0, 0.2, 0.2], [1, 1, 1, 1]); }
+    }
+    { const o = st.t * 0.35; batch.quad('hedge', [ax + dz * o, ya + ha + 0.02, az - dx * o], [bx + dz * o, yb + hb + 0.02, bz - dx * o], [bx - dz * o, yb + hb + 0.02, bz + dx * o], [ax - dz * o, ya + ha + 0.02, az + dx * o], [0, 0, u, 0.2], [1, 1, 1, 1]); }
+  }
+  let mappedHedge=0;
+  for(const site of surface.sites?.hedges||[]){
+    const height=Math.max(.55,Math.min(2.4,site.height||1.07));
+    let previous=null;
+    for(const [x,z,dx,dz] of walkPolyline(site.points,.64,.32)){
+      if(Math.max(Math.abs(x),Math.abs(z))>scene.size/2-.5||surface.approachAt?.(x,z)||
+         surface.parkAt?.(x,z)||surface.solids.hit(x,z,null,.25)||surface.deck.at(x,z)||
+         ![C.LOT,C.GRASS,C.WOOD,C.CEMETERY].includes(surface.classAt(x,z)))continue;
+      const h=height+bump(x,z)*.65;
+      const ax=x-dx*.335,az=z-dz*.335,bx=x+dx*.335,bz=z+dz*.335;
+      const join=previous&&Math.hypot(previous.bx-ax,previous.bz-az)<.085&&previous.dx*dx+previous.dz*dz>.998;
+      if(previous)previous.draw(!join);
+      const startX=join?previous.bx:ax,startZ=join?previous.bz:az;
+      previous={bx,bz,dx,dz,draw:last=>hedgeSpan({h:height,t:.216},startX,startZ,bx,bz,
+        surface.heightAt(startX,startZ),surface.heightAt(bx,bz),dx,dz,.67,!join,last)};
+      surface.solids.as('hedge').circle(x,z,.32,h);
+      mappedHedge++;
+    }
+    previous?.draw(true);
+  }
+  group.userData.mappedHedge=mappedHedge;
   // Hedges do not sway. Sway grows with height above the base, but a hedge carries the ground height itself, so the higher up a hill, the more it would writhe
   const hedge = new THREE.MeshStandardMaterial({ map: foliageTexture(), color: '#5f8250', roughness: 1, side: THREE.DoubleSide });
   const hedgeSnow = new THREE.MeshStandardMaterial({ color: '#eef2f5', roughness: 0.9, side: THREE.DoubleSide });
   const hedgeCards = new THREE.MeshStandardMaterial({ map: leafCardTexture(), color: snowy ? '#b9c9bd' : '#7fa56a', alphaTest: 0.45, roughness: 1, side: THREE.DoubleSide });
   { const details = fine.meshes(); if (details.length) group.add(...details); }
   const blockWall = new THREE.MeshStandardMaterial({ map: blockWallTexture(), roughness: 0.95, side: THREE.DoubleSide }), planks = new THREE.MeshStandardMaterial({ map: plankTexture(), color: styles.wood.color, roughness: 0.9, side: THREE.DoubleSide });
-  addAll(group, batch.meshes(key => key === 'hedge' ? hedge : key === 'hedgesnow' ? hedgeSnow : key === 'hedgecard' ? hedgeCards : key === 'block' ? blockWall : key === 'wood' ? planks : new THREE.MeshStandardMaterial({ color: key.slice(2), roughness: 0.92, side: THREE.DoubleSide })));
+  const gardenLeaves=hedgeCards.clone();
+  gardenLeaves.color.set(snowy?'#c0ccc2':'#59763b');
+  let concrete;
+  addAll(group, batch.meshes(key => key==='cast' ? (concrete ||= new THREE.MeshStandardMaterial({map:castConcreteTexture('#a8a59f'),side:THREE.DoubleSide,roughness:.86})) : key==='garden' ? gardenLeaves : key === 'hedge' ? hedge : key === 'hedgesnow' ? hedgeSnow : key === 'hedgecard' ? hedgeCards : key === 'block' ? blockWall : key === 'wood' ? planks : new THREE.MeshStandardMaterial({ color: key.slice(2), roughness: 0.92, side: THREE.DoubleSide })));
   group.userData.count = count;
   return group;
 }
@@ -579,6 +850,9 @@ export function buildShore(scene, preset, surface) {
   for (const [x, z, dx, dz, dist] of walkPolyline(line, 1.7, random() * 1.7)) {
     const side = land(x - dz * 0.9, z + dx * 0.9) ? 1 : land(x + dz * 0.9, z - dx * 0.9) ? -1 : 0;
     const wl = side ? surface.waterAt(x - (-dz * side) * 0.8, z - (dx * side) * 0.8) : NaN, inland = side ? grid.at(x + -dz * side * 2.8, z + dx * side * 2.8) : 0;
+    if(preset.architecturalDetail && inland===C.SAND){
+      flush();stair=null;landing=null;prev=null;continue;
+    }
     const urban = side && (inland === C.LOT || inland === C.PLAZA || isRoad(inland)) && land(x + -dz * side * 2.8, z + dx * side * 2.8) !== false;     // stone walls on town banks, natural banks on grass
     const ground = side ? surface.heightAt(x + -dz * side * 1.8, z + dx * side * 1.8) : 0, top = Math.max(ground, wl + 0.8);
     const high = side && !Number.isNaN(wl) && (urban || ground - wl > 0.85) && !moat(x, z);
@@ -642,9 +916,9 @@ export function buildShore(scene, preset, surface) {
   // thickest along its edges and in its corners where nobody walks, with the middle left bare. (Placed by a fixed pattern, not by the random
   // stream, so nothing else in the town moves.)
   { const weeds = [], hsh = (i, j, k) => { const v = Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5453; return v - Math.floor(v); }, half2 = scene.size / 2, step = 2;
-    const lot = (x, z) => surface.classAt(x, z) === C.LOT && !surface.wet.at(x, z) && !surface.deck.at(x, z) && !surface.underViaduct(x, z);
+    const lot = (x, z) => surface.classAt(x, z) === C.LOT && !surface.hardAt?.(x,z) && !surface.parkAt?.(x,z) && !surface.forecourtAt?.(x,z) && !surface.cycleAt?.(x,z) && !surface.wet.at(x, z) && !surface.deck.at(x, z) && !surface.underViaduct(x, z);
     for (let j = 0, z = -half2 + 1; z < half2 - 1; z += step, j++) for (let i = 0, x = -half2 + 1; x < half2 - 1; x += step, i++) {
-      const px = x + (hsh(i, j, 1) - 0.5) * step, pz = z + (hsh(i, j, 2) - 0.5) * step; if (!lot(px, pz)) continue;
+      const px = x + (hsh(i, j, 1) - 0.5) * step, pz = z + (hsh(i, j, 2) - 0.5) * step; if (!lot(px, pz)||surface.stationSquare?.maintained(px,pz)) continue;
       // how open the ground is here: free for 4.5 m all round means the middle of a lot; an edge has something within 2.2 m on one side
       const ring = r => [0, 1, 2, 3, 4, 5, 6, 7].filter(q => lot(px + Math.cos(q * 0.785) * r, pz + Math.sin(q * 0.785) * r)).length;
       const n1 = ring(1.1), n2 = ring(2.4), n4 = ring(4.5); if (n1 < 8 || n4 < 4) continue;                                    // not against a wall or kerb, and not in a slit between houses
@@ -652,6 +926,7 @@ export function buildShore(scene, preset, surface) {
       if (surface.solids.hit(px, pz, null, 0.3)) continue;
       const k = 1 + (hsh(i, j, 4) < 0.35 ? 1 : 0), tone = 0.8 + hsh(i, j, 5) * 0.35, dry = hsh(i, j, 6) < 0.3;
       for (let q = 0; q < k; q++) { const wx = px + (hsh(i, j, 10 + q) - 0.5) * 0.9, wz = pz + (hsh(i, j, 20 + q) - 0.5) * 0.9, h = 0.35 + hsh(i, j, 30 + q) * (edge ? 0.75 : 0.45);
+        if(surface.hardAt&&!lot(wx,wz))continue;
         weeds.push({ x: wx, y: surface.heightAt(wx, wz) - 0.03, z: wz, rot: hsh(i, j, 40 + q) * 6.28, sx: 0.62, sy: h, sz: 0.62, color: dry ? new THREE.Color(0.66 * tone, 0.62 * tone, 0.36 * tone) : new THREE.Color(0.42 * tone, 0.6 * tone, 0.27 * tone) }); } }
     if (weeds.length) for (const m of instancedByArea(tuftGeometry(), addSway(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide }), { strength: 0.1, unit: 1, flutter: 0.015 }), weeds, 'Lot weeds', 95)) { m.castShadow = false; group.add(m); }
     group.userData.lotWeeds = weeds.length; }
@@ -696,8 +971,102 @@ export function buildProps(scene, preset, surface, buildings = {}) {
   const junctions = findJunctions(scene);
   const counts = {};
   // Small things are split by area and hidden beyond the distance given here (metres); the rest are always drawn
-  const NEAR = { 'Gutter lids': 75, Bicycles: 70, 'Rubbish points': 90, 'Park benches': 110, Swings: 150, Slides: 150, Sandpits: 110, 'Speed signs': 160, 'Crossing signs': 160, 'Hydrant signs': 160, 'Bus stops': 160, 'Bus poles': 160, 'Garden cabbages': 75, 'Garden leeks': 60, 'Garden tomatoes': 90, 'Garden greens': 65, 'Garden buckets': 70, 'Bus shelters': 160, 'Vending details': 60, 'Recycling bins': 70, Guardrails: 120, 'Stop signs': 150, 'Curve mirrors': 150 };
-  const put = (name, geometry, items, material = flat) => { counts[name] = items.length; if (!items.length) return; if (NEAR[name]) group.add(...instancedByArea(geometry, material, items, name, NEAR[name])); else group.add(instanced(geometry, material, items, name)); };
+  const NEAR = { 'Gutter lids': 75, Bicycles: 70, 'Cycle docks': 70, 'Wheel stands': 70, 'Cycle signs': 70, 'Cycle posts': 70, 'Rubbish points': 90, 'Park benches': 110, Swings: 150, Slides: 150, Sandpits: 110, 'Speed signs': 160, 'Crossing signs': 160, 'Hydrant signs': 160, 'Bus stops': 160, 'Bus poles': 160, 'Garden cabbages': 75, 'Garden leeks': 60, 'Garden tomatoes': 90, 'Garden greens': 65, 'Garden buckets': 70, 'Bus shelters': 160, 'Vending details': 60, 'Recycling bins': 70, Guardrails: 120, 'Stop signs': 150, 'Curve mirrors': 150 };
+  const put = (name, geometry, items, material = flat) => {
+    counts[name] = items.length;
+    if (!items.length) return;
+    if (NEAR[name]) group.add(...instancedByArea(geometry, material, items, name, NEAR[name]));
+    else if (preset.architecturalDetail && items.length>1 &&
+             (name==='Utility poles'||name==='Shopping street lamps'||items.length*geometry.attributes.position.count>110000)) {
+      // Static transforms only. Test each block against the actual camera
+      // (including the shadow and mirror cameras), without a distance limit.
+      const blocks=instancedByArea(geometry,material,items,name,null,104);
+      group.add(...blocks);
+    } else group.add(instanced(geometry, material, items, name));
+  };
+
+  const solids = surface.solids, sin = Math.sin, cos = Math.cos;
+  const square=surface.stationSquare;
+  if(square){
+    const {beds,buses,walks}=square;
+    surface.plazaStats={beds:beds.length,buses:buses.length,walks:walks.length};
+    if(beds.length){
+      const parts=[], slab=(x,y,z,w,h,d,color)=>parts.push({geometry:box(w,h,d),color,matrix:M(x,y,z)});
+      slab(0,.06,0,4.42,.32,1.56,'#666762');
+      slab(0,.23,0,4.28,.11,1.43,'#453931');
+      for(const sign of [-1,1]){
+        slab(sign*2.12,.284,0,.19,.21,1.66,'#a49f93');
+        slab(0,.262,sign*.736,4.22,.19,.185,'#948e82');
+        for(let j=0;j<3;j++)for(const end of [-1,1]){
+          slab(end*1.11,.426,sign*(.62+j*.118),1.96,.075,.106,['#956039','#a16c45','#996742'][j]);
+        }
+        for(let j=-1;j<=1;j++)slab(j*1.8,.37,sign*.72,.08,.07,.43,'#413f37');
+      }
+      put('Forecourt seating',mergeColored(parts),beds.filter(q=>!q.low));
+      put('Forecourt islands',mergeColored(parts.slice(0,2)),beds.filter(q=>q.low));
+      for(const {x,z,dx,dz,low} of beds){
+        solids.as('bench').segment(x-1.49*dx,z-1.49*dz,x+1.49*dx,z+1.49*dz,.83,low?.29:.46);
+      }
+    }
+    if(buses.length){
+      const parts=[],panel=(x,y,z,w,h,d,color)=>parts.push({geometry:box(w,h,d),color,matrix:M(x,y,z)});
+      const white='#ebe9db',rubber='#171c24',glass='#4e6873',blue='#215c79',gold='#dc9645';
+      panel(0,.54,0,9.53,.63,2.27,rubber);
+      panel(0,1.72,0,9.52,2.45,2.33,white);
+      panel(0,2.159,0,9.55,1.27,2.364,rubber);
+      panel(0,2.952,0,9.32,.125,2.18,white);
+      panel(-.47,3.109,0,4.1,.22,1.78,'#c3c4bd');
+      for(let j=0;j<9;j++)panel(-1.6+j*.34,3.222,0,.074,.016,1.18,'#747d7b');
+      for(const side of [-1,1]){
+        const edge=side*1.19;
+        panel(0,.98,edge,9.49,.47,.06,blue);
+        panel(0,1.32,edge,9.5,.092,.056,gold);
+        for(let j=0;j<8;j++){
+          const u=-4.12+j*1.17;
+          panel(u,2.16,edge,1.085,1.05,.037,glass);
+          panel(u,2.51,edge+side*.02,1.081,.29,.026,'#81959e');
+          panel(u,1.755,edge+side*.024,.95,.115,.024,'#37454a');
+          panel(u,2.37,edge+side*.043,1.10,.041,.02,rubber);
+          panel(u,.64,side*1.17,.018,.24,.025,'#666965');
+        }
+        for(const x of [-2.99,2.88]){
+          for(const [r,t,c] of [[.584,1.194,rubber],[.475,1.21,'#252a30'],[.302,1.221,'#aab0af'],[.153,1.238,'#50585e']]){
+            parts.push({geometry:cyl(r,r,.09,18),matrix:M(x,.555,side*t,1,1,1,Math.PI/2),color:c});
+          }
+        }
+        for(const u of [-4.3,-2,1.6,4.42])panel(u,.81,side*1.236,.14,.065,.042,gold);
+        panel(4.44,2.67,side*1.33,.48,.05,.32,rubber);
+        panel(4.6,2.45,side*1.49,.145,.347,.073,rubber);
+        panel(side*4.78,1.0,0,.06,.4,2.31,blue);
+        panel(side*4.79,.508,0,.1,.2,2.32,'#bbbdbb');
+        panel(side*4.84,.69,0,.03,.22,.46,'#345747');
+        panel(4.79,1.98,side*.555,.04,1.16,1.075,glass);
+        panel(4.81,2.27,side*.555,.014,.39,1.075,'#547284');
+        panel(4.835,.955,side*.905,.06,.165,.38,'#f3f0d4');
+        panel(-4.824,1.02,side*1.01,.06,.37,.136,'#ad3930');
+      }
+      for(const u of [-1.12,4.04]){
+        panel(u,1.51,-1.223,1.1,2.15,.05,rubber);
+        for(const l of [-.257,.257])panel(u+l,1.557,-1.256,.448,1.754,.026,glass);
+      }
+      panel(-4.79,2.06,0,.05,.93,1.99,glass);
+      for(let j=0;j<5;j++)panel(-4.801,1.15-j*.095,0,.05,.035,1.48,rubber);
+      for(const x of [-2.99,2.88])for(let k=0;k<8;k++)for(const z of [1.29,-1.29])
+        panel(x+.209*cos(k*Math.PI/4),.555+.209*sin(k*Math.PI/4),z,.058,.056,.016,rubber);
+      panel(4.8,2.72,0,.036,.21,1.71,'#14191c');
+      put('Terminal bus',mergeColored(parts),buses);
+      const lenses=[];
+      for(const z of [-.905,.905])lenses.push({geometry:box(.04,.119,.311),color:'#fff9dd',matrix:M(4.869,.955,z)});
+      if(preset.mood.night || preset.conditions?.time==='evening'){
+        put('Bus running lights',mergeColored(lenses),buses,new THREE.MeshBasicMaterial({color:new THREE.Color('#fff4d6').multiplyScalar(3.5)}));
+      }
+      for(const {x,z,rot} of buses){
+        const dx=cos(rot),dz=-sin(rot);
+        for(const side of [-1,1])solids.as('vehicle').segment(x-4.1*dx-.57*side*dz,z-4.1*dz+.57*side*dx,x+4.1*dx-.57*side*dz,z+4.1*dz+.57*side*dx,.68,3.24);
+      }
+      group.add(contactShadows(buses.map(p=>({...p,rx:5.68,rz:1.99})),'Terminal contact'));
+    }
+  }
 
   // utility poles and wires
   const poles = [], wire = [];
@@ -709,9 +1078,11 @@ export function buildProps(scene, preset, surface, buildings = {}) {
       const spot = roadside(x, z, dx, dz, road, side);
       if (!spot) { prev = null; continue; }
       const [px, pz] = spot;
+      if(road.busOnly||surface.transit?.exclude(px,pz)){prev=null;continue;}
+      if(prev&&surface.transit?.exclude((px+prev[0])/2,(pz+prev[2])/2))prev=null;
       if (scene.quiet?.some(q => Math.hypot(px - q.x, pz - q.z) < q.r)) { prev = null; continue; }   // no poles and wires in the grounds of a landmark
       const y = ground(px, pz);
-      poles.push({ x: px, y, z: pz, rot: Math.atan2(dx, dz) + (side > 0 ? Math.PI / 2 : -Math.PI / 2) });
+      poles.push({ lane: road.kind==='lane'||road.kind==='alley', x: px, y, z: pz, rot: Math.atan2(dx, dz) + (side > 0 ? Math.PI / 2 : -Math.PI / 2) });
       // Wires hang in a curve between poles: three high-voltage lines on top, low-voltage lines under them, and thicker communication cables lowest (they sag most)
       if (prev) for (const [h, off, sag] of [[8.7, 0.8, 0.35], [8.7, 0.3, 0.35], [8.7, -0.8, 0.35], [7.78, 0.55, 0.45], [7.78, -0.55, 0.45], [7.5, 0.1, 0.5], [6.34, 0.42, 0.75], [6.3, 0.38, 0.8], [6.05, 0.4, 0.9]]) {
         const ox = -dz * off, oz = dx * off, span = Math.hypot(px - prev[0], pz - prev[2]), dip = sag * Math.min(1.4, span / 30);
@@ -726,7 +1097,7 @@ export function buildProps(scene, preset, surface, buildings = {}) {
     }
   }
   put('Utility poles', utilityPole(), poles);
-  const solids = surface.solids, sin = Math.sin, cos = Math.cos;
+
   for (const p of poles) solids.as('pole').circle(p.x, p.z, 0.17);
   if (wire.length) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(wire, 3));
@@ -772,7 +1143,24 @@ export function buildProps(scene, preset, surface, buildings = {}) {
       counts.Lanterns = items.length;
     }
   }
-  group.userData.lampHeads = lamps.map(l => [l.x - 1.66 * Math.sin(l.rot), l.y + 6.25, l.z - 1.66 * Math.cos(l.rot)]);
+  group.userData.lampHeads = lamps.map(l => [l.x - 1.66 * Math.sin(l.rot), l.y + 6.25, l.z - 1.66 * Math.cos(l.rot),undefined,l.rot]);
+  // A low luminaire can share an existing distribution pole. The bracket
+  // extends toward the street. No new pole or collision body is required.
+  if(preset.architecturalDetail && P.streetLamp && poles.length){
+    const fixtures=[],heads=group.userData.lampHeads;
+    for(const pole of poles){
+      if(!pole.lane)continue;
+      const x=pole.x+.77*Math.sin(pole.rot),z=pole.z+.77*Math.cos(pole.rot);
+      if(!driven(x,z)||heads.some(([a,,b])=>(x-a)**2+(z-b)**2<18*18))continue;
+      fixtures.push(pole);
+      heads.push([x,pole.y+4.86,z,4.86,pole.rot,'lane']);
+    }
+    if(fixtures.length)put('Lane lights',mergeColored([
+      {geometry:box(.13,.25,.17),color:'#4b5354',matrix:M(0,4.86,.14)},
+      {geometry:box(.057,.061,.62),color:'#818780',matrix:M(0,4.97,.44)},
+      {geometry:box(.265,.105,.47),color:'#424b50',matrix:M(0,4.93,.77)}
+    ]),fixtures);
+  }
   // traffic lights, stop signs, curve mirrors
   const signals = [], stops = [], mirrors = [];
   const byRail = (x, z) => { for (let k = 0; k < 12; k++) for (const r of [8, 16, 24]) if (surface.railAt(x + Math.cos(k * Math.PI / 6) * r, z + Math.sin(k * Math.PI / 6) * r)) return true; return false; };   // a junction beside a level crossing has the crossing's own warning lights, not traffic signals
@@ -803,19 +1191,114 @@ export function buildProps(scene, preset, surface, buildings = {}) {
       if (ok(px, pz)) mirrors.push({ x: px, y: ground(px, pz), z: pz, rot: Math.atan2(dx, dz) - Math.PI / 4 });
     }
   }
-  // Post boxes: a red pillar box at a street corner here and there
-  const posts = [];
-  for (const node of junctions.list) {
-    if ((hash2(Math.round(node.x * 3), Math.round(node.z * 3)) % 100) >= 25 || !(node.kinds.has('street') || node.kinds.has('lane') || node.kinds.has('arterial'))) continue;
-    const o = node.width / 2 + 0.9, spot = offRoad(node.x + o, node.z + o);
-    if (spot && ok(spot[0], spot[1])) posts.push({ x: spot[0], y: ground(spot[0], spot[1]), z: spot[1], rot: Math.atan2(node.x - spot[0], node.z - spot[1]) });
+  // Direct OSM nodes and tile POIs can describe the same mailbox.
+  // Prefer the node coordinates. A post office alone does not imply a box.
+  const posts = [], mapped = [];
+  for (const type of ['post_box', 'post']) {
+    for (const p of scene.pois || []) {
+      if (p.class !== type || (type === 'post' && p.subclass !== 'post_box')) continue;
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.z) || !inside(p.x,p.z)) continue;
+      if (mapped.some(q => Math.hypot(q.x-p.x,q.z-p.z)<2)) continue;
+      mapped.push(p);
+      const spot = offRoad(p.x,p.z);
+      if (!spot) continue;
+      const [x,z] = spot;
+      if (posts.some(q => Math.hypot(q.x-x,q.z-z)<2)) continue;
+      // Face the nearest carriageway unless the box moved off the road.
+      let rot = Math.atan2(p.x-x,p.z-z);
+      if (x===p.x && z===p.z) {
+        search: for (let r=.5; r<=10; r+=.5) for (let k=0; k<24; k++) {
+          const a=k*Math.PI/12;
+          if (driven(x+r*sin(a),z+r*cos(a))) { rot=a; break search; }
+        }
+      }
+      posts.push({x,y:ground(x,z),z,rot});
+    }
   }
-  put('Post boxes', mergeColored([{ geometry: box(0.34, 0.5, 0.3), color: '#8d2a22', matrix: M(0, 0.25, 0) }, { geometry: box(0.4, 0.04, 0.36), color: '#6f211b', matrix: M(0, 0.02, 0) },
-    { geometry: box(0.5, 0.72, 0.44), color: '#c8372b', matrix: M(0, 0.86, 0) }, { geometry: cyl(0.22, 0.22, 0.5, 12), color: '#c8372b', matrix: M(0, 1.22, 0, 0.35, 1, 1, 0, 0, Math.PI / 2), smooth: true },
-    ...[-0.12, 0.12].map(x => ({ geometry: box(0.19, 0.035, 0.02), color: '#1b1d1f', matrix: M(x, 1.05, 0.222) })), ...[-0.12, 0.12].map(x => ({ geometry: box(0.21, 0.02, 0.05), color: '#a52d23', matrix: M(x, 1.085, 0.235) })),
-    { geometry: box(0.4, 0.16, 0.006), color: '#f4f4f1', matrix: M(0, 0.86, 0.223) }, { geometry: box(0.3, 0.02, 0.008), color: '#c8372b', matrix: M(0, 0.89, 0.224) }, { geometry: box(0.22, 0.02, 0.008), color: '#3a3d40', matrix: M(0, 0.83, 0.224) },
-    { geometry: box(0.3, 0.3, 0.006), color: '#b83227', matrix: M(0, 0.62, 0.223) }, { geometry: cyl(0.018, 0.018, 0.012, 8), color: '#d5d8d9', matrix: M(0.1, 0.62, 0.228, 1, 1, 1, Math.PI / 2) }]), posts);
+  // The square red post box as it stands on a Japanese street: a concrete pad, a flanged foot and a square leg, the body with rounded corners, a stepped
+  // cap that overhangs, a hood over each mouth, a hasp at the side; its face (mouths, plates, mark, collection times, door) is painted (postBoxTexture).
+  { const red = '#d0271d', deep = '#a81e16', bw = 0.5, bh = 0.62, bd = 0.42, r = 0.035, y0 = 0.66, parts = [
+      { geometry: box(0.62, 0.06, 0.56), color: '#a9a69d', matrix: M(0, 0.03, 0) }, { geometry: box(0.3, 0.035, 0.3), color: deep, matrix: M(0, 0.078, 0) }, { geometry: box(0.2, 0.56, 0.2), color: red, matrix: M(0, 0.375, 0) }, { geometry: box(0.26, 0.03, 0.26), color: deep, matrix: M(0, 0.645, 0) },
+      { geometry: box(bw - r * 2, bh, bd), color: red, matrix: M(0, y0 + bh / 2, 0) }, { geometry: box(bw, bh, bd - r * 2), color: red, matrix: M(0, y0 + bh / 2, 0) },
+      ...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => ({ geometry: cyl(r, r, bh, 10), color: red, matrix: M(sx * (bw / 2 - r), y0 + bh / 2, sz * (bd / 2 - r)), smooth: true })),
+      { geometry: box(bw + 0.05, 0.035, bd + 0.07), color: deep, matrix: M(0, y0 + bh + 0.017, 0.01) }, { geometry: box(bw - 0.02, 0.03, bd), color: red, matrix: M(0, y0 + bh + 0.05, 0) }, { geometry: box(bw - 0.12, 0.022, bd - 0.1), color: red, matrix: M(0, y0 + bh + 0.076, 0) },
+      ...[-0.12, 0.12].map(x => ({ geometry: box(0.225, 0.02, 0.06), color: deep, matrix: M(x, y0 + bh - 0.088, bd / 2 + 0.028, 1, 1, 1, 0.3) })), ...[-0.12, 0.12].flatMap(x => [-1, 1].map(sd => ({ geometry: box(0.012, 0.07, 0.05), color: deep, matrix: M(x + sd * 0.108, y0 + bh - 0.12, bd / 2 + 0.022) }))),
+      { geometry: box(0.014, 0.09, 0.05), color: '#c9cdce', matrix: M(bw / 2 + 0.006, y0 + 0.13, 0.1) }, { geometry: box(0.02, 0.03, 0.03), color: '#8d9296', matrix: M(bw / 2 + 0.012, y0 + 0.13, 0.1) }];
+    put('Post boxes', mergeColored(parts), posts);
+    const face = new THREE.PlaneGeometry(bw - r * 2 + 0.02, bh - 0.02).translate(0, y0 + bh / 2, bd / 2 + 0.002); { const uv = face.getAttribute('uv'); for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i)); }   // (the painted pictures have their top at v = 0)
+    put('Post box faces', face, posts, new THREE.MeshStandardMaterial({ map: postBoxTexture(), roughness: 0.5 })); }
   for (const p of posts) solids.as('post').circle(p.x, p.z, 0.3, 1.3);
+  // A steel aerial tower, as stands on the roof of a telephone exchange or by itself behind a row of shops: four legs drawn in toward the top, a ring of
+  // angle iron at every stage with a cross of braces on each face, painted red and white stage about, a ladder up the middle inside its hoop cage,
+  // two platforms with rails, dishes and panel aerials on them, a rod and a red lamp on top. (22 m tall as drawn; scaled per tower. scene.towers: [{ x, z, height }] stands one on the ground.)
+  { const parts = [], Y = new THREE.Vector3(0, 1, 0), toward = (pos, dir) => new THREE.Matrix4().compose(new THREE.Vector3(...pos), new THREE.Quaternion().setFromUnitVectors(Y, new THREE.Vector3(...dir).normalize()), new THREE.Vector3(1, 1, 1));
+    const strut = (a2, b2, r, color, sides = 5) => { const d = [b2[0] - a2[0], b2[1] - a2[1], b2[2] - a2[2]], len = Math.hypot(...d); parts.push({ geometry: cyl(r, r, len, sides), color, matrix: toward([(a2[0] + b2[0]) / 2, (a2[1] + b2[1]) / 2, (a2[2] + b2[2]) / 2], d) }); };
+    const n = 11, Ht = 22, half = k => 1.7 - 1.15 * Math.pow(k / n, 0.8), yOf = k => Ht * (1 - Math.pow(1 - k / n, 1.25)), red = '#c8402e', white = '#eeeeea', corners = w => [[-w, -w], [w, -w], [w, w], [-w, w]];
+    for (let k = 0; k < n; k++) { const y0 = yOf(k), y1 = yOf(k + 1), c0 = corners(half(k)), c1 = corners(half(k + 1)), col = k % 2 ? white : red;
+      for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; strut([c0[i][0], y0, c0[i][1]], [c1[i][0], y1, c1[i][1]], 0.075 - k * 0.003, col, 6); strut([c1[i][0], y1, c1[i][1]], [c1[j][0], y1, c1[j][1]], 0.035, col);
+        strut([c0[i][0], y0, c0[i][1]], [c1[j][0], y1, c1[j][1]], 0.026, col, 4); strut([c0[j][0], y0, c0[j][1]], [c1[i][0], y1, c1[i][1]], 0.026, col, 4); } }
+    for (const [x, z] of corners(1.7)) parts.push({ geometry: box(0.55, 0.3, 0.55), color: '#a9a69d', matrix: M(x, 0.15, z) });                                                   // the footings
+    for (const sx of [-0.2, 0.2]) strut([sx, 0.3, 0], [sx, Ht - 0.3, 0], 0.02, '#b9bdbf', 4); for (let y = 0.6; y < Ht - 0.3; y += 0.32) strut([-0.2, y, 0], [0.2, y, 0], 0.012, '#b9bdbf', 4);   // the ladder
+    for (let y = 2.6; y < Ht - 0.4; y += 0.9) parts.push({ geometry: new THREE.TorusGeometry(0.36, 0.012, 4, 12, Math.PI * 1.5), color: '#b9bdbf', matrix: M(0, y, 0.18, 1, 1, 1, Math.PI / 2, 0, -Math.PI * 0.25) });   // its cage
+    for (const k of [7, 10]) { const y = yOf(k), w = half(k) + 0.55, c = corners(w); parts.push({ geometry: box(w * 2, 0.05, w * 2), color: '#8d9296', matrix: M(0, y, 0) });  // a platform, its posts and two rails
+      for (let i = 0; i < 4; i++) { const j = (i + 1) % 4, mx = (c[i][0] + c[j][0]) / 2, mz = (c[i][1] + c[j][1]) / 2; strut([c[i][0], y, c[i][1]], [c[i][0], y + 1.05, c[i][1]], 0.022, '#d9d9d6', 4); strut([mx, y, mz], [mx, y + 1.05, mz], 0.018, '#d9d9d6', 4);
+        for (const h of [0.55, 1.05]) strut([c[i][0], y + h, c[i][1]], [c[j][0], y + h, c[j][1]], 0.018, '#d9d9d6', 4); }
+      for (const [ang, r] of k === 7 ? [[0.4, 0.75], [2.6, 0.6], [4.4, 0.5]] : [[1.2, 0.45]]) { const dx = Math.sin(ang), dz = Math.cos(ang), x = dx * (w + 0.12), z = dz * (w + 0.12);   // dishes, each in its drum, looking outward
+        parts.push({ geometry: cyl(r, r * 0.92, 0.3, 18), color: '#f1f1ee', matrix: toward([x, y + 1.0, z], [dx, 0, dz]), smooth: true }); strut([x * 0.6, y + 1.0, z * 0.6], [x * 0.95, y + 1.0, z * 0.95], 0.04, '#8d9296', 5); }
+      if (k === 10) for (let i = 0; i < 6; i++) { const ang = i * Math.PI / 3, x = Math.sin(ang) * (w - 0.1), z = Math.cos(ang) * (w - 0.1); parts.push({ geometry: box(0.16, 1.5, 0.07), color: '#e9e9e6', matrix: M(x, y + 1.45, z, 1, 1, 1, 0, ang, 0) }); strut([x, y, z], [x, y + 2.3, z], 0.025, '#8d9296', 5); } }   // panel aerials on their poles
+    strut([0, Ht, 0], [0, Ht + 2.4, 0], 0.03, '#d9d9d6', 5); parts.push({ geometry: new THREE.SphereGeometry(0.13, 10, 8), color: '#e0352b', matrix: M(0, Ht + 0.25, 0.12), smooth: true });
+    // Where they stand follows the map: what OpenStreetMap marks as a tower or a mast (scene.osm.towers), the map tiles' own tower points, and scene.towers.
+    const marked = [...(scene.towers || []), ...(scene.pois || []).filter(q => ['tower', 'communications_tower', 'mast'].includes(q.class) || ['tower', 'communications_tower', 'mast'].includes(q.subclass)), ...(scene.osm?.towers || []).filter(t => t.kind === 'tower' || t.kind === 'mast')];
+    const stands = (x, z) => ok(x, z) && !(grid.at(x, z) >= C.ALLEY && grid.at(x, z) <= C.ARTERIAL);
+    const towers = [...(buildings.roofTowers || []), ...marked.filter((t, i) => stands(t.x, t.z) && !marked.slice(0, i).some(u => Math.hypot(u.x - t.x, u.z - t.z) < 6)).map(t => ({ x: t.x, y: ground(t.x, t.z), z: t.z, rot: t.rot || 0, scale: Math.min(4, Math.max(0.5, (t.height || (t.kind === 'mast' ? 25 : 40)) / 22)), ground: true }))];
+    put('Steel towers', mergeColored(parts), towers);
+    for (const t of towers) if (t.ground) solids.as('post').circle(t.x, t.z, 1.9 * t.scale, 22 * t.scale);
+    // A pylon of a power line, where the map has one: galvanised, four legs to a narrow waist, three pairs of arms with a string of insulators at each
+    // end, a peak for the earth wire. And the line itself: the wires hang from pylon to pylon with their sag.
+    parts.length = 0; { const zinc = '#aeb3b5', nP = 9, HP = 22, hw = k => 2.1 - 1.72 * Math.pow(k / nP, 0.7), yP = k => HP * 0.86 * k / nP, ARMS = [[12.6, 4.4], [15.6, 3.8], [18.6, 3.2]];
+      for (let k = 0; k < nP; k++) { const c0 = corners(hw(k)), c1 = corners(hw(k + 1)), y0 = yP(k), y1 = yP(k + 1);
+        for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; strut([c0[i][0], y0, c0[i][1]], [c1[i][0], y1, c1[i][1]], 0.07 - k * 0.004, zinc, 5); strut([c1[i][0], y1, c1[i][1]], [c1[j][0], y1, c1[j][1]], 0.028, zinc, 4);
+          strut([c0[i][0], y0, c0[i][1]], [c1[j][0], y1, c1[j][1]], 0.024, zinc, 4); strut([c0[j][0], y0, c0[j][1]], [c1[i][0], y1, c1[i][1]], 0.024, zinc, 4); } }
+      const w = hw(nP); for (const [sx, sz] of corners(w)) strut([sx, yP(nP), sz], [0, HP, 0], 0.035, zinc, 4);                                                      // the peak
+      for (const [y, len] of ARMS) for (const sd of [-1, 1]) { for (const sz of [-w, w]) { strut([sd * w, y, sz], [sd * len, y + 0.25, 0], 0.03, zinc, 4); strut([sd * w, y + 1.3, sz], [sd * len, y + 0.25, 0], 0.024, zinc, 4); }
+          for (let q = 1; q < 4; q++) strut([sd * (w + (len - w) * q / 4), y + 0.25 * q / 4, -w * (1 - q / 4)], [sd * (w + (len - w) * q / 4), y + 0.25 * q / 4, w * (1 - q / 4)], 0.016, zinc, 4);
+          for (let q = 0; q < 6; q++) parts.push({ geometry: cyl(0.085, 0.085, 0.07, 8), color: q % 2 ? '#6b4a3a' : '#8a5f48', matrix: M(sd * len, y + 0.16 - q * 0.19, 0) }); }   // the insulators
+      for (const [x, z] of corners(2.1)) parts.push({ geometry: box(0.6, 0.35, 0.6), color: '#a9a69d', matrix: M(x, 0.17, z) });
+      const lines = scene.osm?.powerLines || [], pylons = [], wires = [], inTown = (x, z) => Math.abs(x) <= scene.size / 2 && Math.abs(z) <= scene.size / 2;
+      for (const line of lines) { const P = line.points, list = [];
+        for (let i = 0; i < P.length; i++) { const [x, z] = P[i], a = P[Math.max(0, i - 1)], b2 = P[Math.min(P.length - 1, i + 1)], dx = b2[0] - a[0], dz = b2[1] - a[1], here = inTown(x, z);
+          const tagged = (scene.osm?.towers || []).find(t => t.kind === 'pylon' && Math.hypot(t.x - x, t.z - z) < 4), scale = Math.min(3.5, Math.max(0.8, (tagged?.height || 34) / HP));
+          const py = { x, z, y: here ? ground(x, z) : ground(Math.max(-scene.size / 2 + 1, Math.min(scene.size / 2 - 1, x)), Math.max(-scene.size / 2 + 1, Math.min(scene.size / 2 - 1, z))), rot: Math.atan2(-dx, -dz), scale, here }; list.push(py);
+          if (here && !pylons.some(q => Math.hypot(q.x - x, q.z - z) < 4)) { pylons.push(py); solids.as('post').circle(x, z, 2.3 * scale, HP * scale); } }
+        for (let i = 0; i + 1 < list.length; i++) { const A = list[i], B = list[i + 1]; if (!A.here && !B.here) continue;                                               // the wires of one span: three a side and the earth wire
+          const tip = (p, sx, y) => [p.x + Math.cos(p.rot) * sx * p.scale, p.y + y * p.scale, p.z - Math.sin(p.rot) * sx * p.scale], span = Math.hypot(B.x - A.x, B.z - A.z);
+          for (const [sx, y] of [...ARMS.flatMap(([y, len]) => [[-len, y - 0.95], [len, y - 0.95]]), [0, HP]]) { const a = tip(A, sx, y), b = tip(B, sx, y), sag = Math.min(9, span * span / 9000) * (y === HP ? 0.6 : 1);
+            for (let q = 0; q < 10; q++) { const u0 = q / 10, u1 = (q + 1) / 10, pt = u => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u - sag * 4 * u * (1 - u), a[2] + (b[2] - a[2]) * u]; wires.push([pt(u0), pt(u1)]); } } } }
+      put('Pylons', mergeColored(parts), pylons);
+      if (wires.length) { parts.length = 0; for (const [a, b] of wires) strut(a, b, 0.022, '#3a3d40', 3); const mesh = new THREE.Mesh(mergeColored(parts), flat); mesh.name = 'Power lines'; mesh.castShadow = false; group.add(mesh); counts['Power lines'] = lines.length; } }
+    // A tall chimney where the map marks one: a tapering concrete shaft banded red and white toward the top, with its rim.
+    { const stacks = (scene.osm?.towers || []).filter(t => t.kind === 'chimney' && stands(t.x, t.z)).map(t => ({ x: t.x, y: ground(t.x, t.z), z: t.z, scale: Math.min(4, Math.max(0.5, (t.height || 45) / 22)) }));
+      parts.length = 0; for (let k = 0; k < 8; k++) { const r0 = 1.0 - k * 0.055, r1 = 1.0 - (k + 1) * 0.055; parts.push({ geometry: cyl(r1, r0, 22 / 8, 20), color: k < 4 ? '#c9c5ba' : k % 2 ? '#eeeeea' : '#c8402e', matrix: M(0, (k + 0.5) * 22 / 8, 0), smooth: true }); }
+      parts.push({ geometry: cyl(0.6, 0.58, 0.25, 20), color: '#5d6163', matrix: M(0, 22.1, 0) }); put('Chimneys', mergeColored(parts), stacks); for (const c of stacks) solids.as('post').circle(c.x, c.z, 1.1 * c.scale, 22 * c.scale); } }
+  // The lamps of a shopping street ("lily-of-the-valley lamps"): a painted pole on a flanged foot with a moulded sleeve, two arms that rise and curl over,
+  // a milk-glass globe hung from each under its cap and a third on top, a ring where the arms spring, and the brackets that carry the street's banner.
+  { const lamps = [];
+    for (const lot of buildings.lots || []) { const f = lot.front; if (lot.kind !== 'shop' || !f || (lot.seed >>> 4) % 3) continue;
+      const x = f.x - f.dx * (f.len / 2 - 0.25) + f.nx * 0.85, z = f.z - f.dz * (f.len / 2 - 0.25) + f.nz * 0.85;
+      if (ok(x, z) && !lamps.some(l => Math.hypot(l.x - x, l.z - z) < 9)) lamps.push({ x, y: ground(x, z), z, rot: Math.atan2(-f.dz, f.dx), seed: lot.seed, nx: f.nx, nz: f.nz }); }
+    const paint = '#2f4a3d', dark = '#22362c', glass = '#fff4d6', parts = [
+      { geometry: cyl(0.12, 0.15, 0.06, 12), color: dark, matrix: M(0, 0.03, 0) }, { geometry: cyl(0.085, 0.1, 0.9, 12), color: paint, matrix: M(0, 0.5, 0), smooth: true }, { geometry: cyl(0.1, 0.1, 0.05, 12), color: dark, matrix: M(0, 0.96, 0) }, { geometry: cyl(0.095, 0.095, 0.04, 12), color: dark, matrix: M(0, 0.3, 0) },
+      { geometry: cyl(0.045, 0.065, 3.3, 10), color: paint, matrix: M(0, 2.6, 0), smooth: true }, { geometry: cyl(0.075, 0.075, 0.07, 12), color: dark, matrix: M(0, 3.72, 0) }, { geometry: cyl(0.06, 0.06, 0.05, 12), color: dark, matrix: M(0, 4.22, 0) },
+      { geometry: cyl(0.03, 0.045, 0.22, 8), color: paint, matrix: M(0, 4.36, 0) }, { geometry: cyl(0.1, 0.05, 0.07, 12), color: dark, matrix: M(0, 4.5, 0) }, { geometry: new THREE.SphereGeometry(0.17, 16, 12), color: glass, matrix: M(0, 4.68, 0), smooth: true }, { geometry: cyl(0.012, 0.03, 0.08, 6), color: dark, matrix: M(0, 4.88, 0) }];
+    for (const sx of [-1, 1]) { const path = [[0.04, 3.74], [0.2, 4.0], [0.42, 4.14], [0.62, 4.1], [0.7, 3.98]];                                                             // an arm: up from the ring, over, and down a little to the cap
+      for (let i = 0; i + 1 < path.length; i++) { const [x0, y0] = path[i], [x1, y1] = path[i + 1], len = Math.hypot(x1 - x0, y1 - y0); parts.push({ geometry: cyl(0.02, 0.022, len + 0.02, 6), color: paint, matrix: M(sx * (x0 + x1) / 2, (y0 + y1) / 2, 0, 1, 1, 1, 0, 0, -sx * Math.atan2(x1 - x0, y1 - y0)), smooth: true }); }
+      parts.push({ geometry: cyl(0.016, 0.016, 0.3, 6), color: dark, matrix: M(sx * 0.28, 3.86, 0, 1, 1, 1, 0, 0, -sx * 1.0) });                                              // the scroll under the arm
+      parts.push({ geometry: cyl(0.045, 0.11, 0.07, 12), color: dark, matrix: M(sx * 0.7, 3.93, 0) }, { geometry: new THREE.SphereGeometry(0.16, 16, 12), color: glass, matrix: M(sx * 0.7, 3.75, 0, 1, 1.05, 1), smooth: true }, { geometry: cyl(0.03, 0.01, 0.04, 6), color: dark, matrix: M(sx * 0.7, 3.57, 0) });
+      parts.push({ geometry: cyl(0.01, 0.01, 0.5, 5), color: dark, matrix: M(0, sx > 0 ? 3.42 : 2.5, 0.27, 1, 1, 1, Math.PI / 2) }); }                                         // the two rods of the banner
+    parts.push({ geometry: box(0.012, 0.86, 0.44), color: '#c8372b', matrix: M(0, 2.96, 0.29) }, { geometry: box(0.014, 0.1, 0.44), color: '#f6f1e4', matrix: M(0, 3.25, 0.29) }, { geometry: box(0.014, 0.05, 0.44), color: '#f6f1e4', matrix: M(0, 2.62, 0.29) });   // the banner
+    put('Shopping street lamps', mergeColored(parts), lamps);
+    for (const l of lamps) { const c = Math.cos(l.rot), sn = Math.sin(l.rot); (group.userData.lampHeads ||= []).push([l.x, l.y + 4.68, l.z, 4.68], [l.x + 0.7 * c, l.y + 3.75, l.z - 0.7 * sn, 0], [l.x - 0.7 * c, l.y + 3.75, l.z + 0.7 * sn, 0]); }   // their globes glow after dark
+    for (const l of lamps) solids.as('post').circle(l.x, l.z, 0.14, 4.5); }
   // --- The signal controller ------------------------------------------------------------------------------------------------
   // Every signalled junction runs a fixed cycle: one road green, yellow, all red, then the other road. The walker's signal on a pole is for people
   // walking the same way as its cars (they cross the other road): green with the cars, flashing before the cars' green ends, then red.
@@ -869,6 +1352,10 @@ export function buildProps(scene, preset, surface, buildings = {}) {
       for (const side of [-1, 1]) {
         const o = (road.width / 2 + 0.22) * side, px = x - dz * o, pz = z + dx * o;
         if (!ok(px, pz) || grid.at(px, pz) !== C.SIDEWALK || junctions.near(px, pz, 5) || [-1, 0, 1].some(d => surface.deck.at(px + dx * d, pz + dz * d))) continue;   // (a bridge has its own railing)
+        // The section is two metres long. Leave its full length outside
+        // both ends of a crossing, including crossings between junctions.
+        if(surface.zebraBands?.some(([x0,z0,x1,z1])=>
+          (px-x0)**2+(pz-z0)**2<9||(px-x1)**2+(pz-z1)**2<9))continue;
         const far = road.width / 2 + (road.sidewalk || 0) + 1.6; if (surface.parkAt?.(x - dz * far * side, z + dx * far * side)) continue;   // leave the way into a parking lot open
         if ([-0.9, 0, 0.9].some(d => surface.solids.hit(px + dx * d, pz + dz * d, null, 0.1))) continue;                                       // a section stops short of a street tree or a pole: it does not run through one
         // a section follows the slope of the road: its height and lean come from the ground at its two ends (level sections stuck out into the air on a hill)
@@ -939,6 +1426,63 @@ export function buildProps(scene, preset, surface, buildings = {}) {
   // bicycles (in front of buildings)
   vending = vending.filter(v => !driven(v.x, v.z));
   const bikeItems = bikes.filter(([x, z]) => ok(x, z) && !driven(x, z)).map(([x, z, rot]) => ({ x, y: ground(x, z), z, rot, color: ['#d7dadb', '#2f5d86', '#b5443c', '#3d7a5a', '#e2b93b', '#444749'][Math.floor(random() * 6)] }));
+  if(preset.architecturalDetail){
+    const entries=(buildings.lots||[]).map(l=>l.entry).filter(Boolean);
+    const clear=(x,z)=>ok(x,z)&&!solids.hit(x,z,null,.23)&&
+      !bikeItems.some(b=>Math.abs(b.x-x)<1.05&&Math.abs(b.z-z)<1.05)&&
+      !vending.some(b=>Math.hypot(b.x-x,b.z-z)<1.15);
+    const sites=cycleSites(scene,surface,clear,entries);
+    const racks=[],docks=[],signs=[];
+    group.userData.cycleSites=sites.map(q=>[q.x,q.z,q.slots.length,q.slots.filter(t=>t.occupied).length]);
+    for(const site of sites)for(const t of site.slots){
+      (site.rental?docks:racks).push(t);
+      const x=t.x+.79*sin(t.rot),z=t.z+.79*cos(t.rot);
+      solids.as('bicycle').segment(t.x+.2*sin(t.rot),t.z+.2*cos(t.rot),x,z,.16,.4);
+      if(site.rental)solids.as('bicycle').circle(x+.218*cos(t.rot),z-.218*sin(t.rot),.13,.95);
+      else if(t===site.slots[0]){
+        const post={x:x-.31*cos(t.rot),z:z+.31*sin(t.rot),y:t.y,rot:t.rot};
+        signs.push(post);
+        solids.as('bicycle').circle(post.x,post.z,.06,2.12);
+      }
+      if(t.occupied)bikeItems.push({...t,color:t.tint});
+    }
+    // The steel wheel troughs sit on paired base rails. An empty slot
+    // keeps its wheel guide and its own collision footprint.
+    const parts=[],piece=(x,y,z,w,h,d,color)=>parts.push({geometry:box(w,h,d),color,matrix:M(x,y,z)});
+    for(const z of [.31,.81])piece(0,.034,z,.775,.059,.094,'#717475');
+    for(const x of [-.062,.062]){
+      piece(x,.084,.53,.024,.068,.82,'#a5abad');
+      piece(x,.218,.901,.022,.36,.035,'#828887');
+    }
+    piece(0,.393,.901,.148,.025,.033,'#b7babc');
+    if(racks.length)put('Wheel stands',mergeColored(parts),racks);
+    if(docks.length){
+      piece(.218,.441,.782,.153,.873,.19,'#464e52');
+      piece(.218,.83,.782,.168,.22,.21,'#c74a37');
+      piece(.218,.845,.673,.122,.11,.014,'#233033');
+      piece(.218,.942,.782,.17,.018,.21,'#d1d3cb');
+      piece(.135,.32,.802,.094,.11,.09,'#4c5054');
+      put('Cycle docks',mergeColored(parts),docks);
+    }
+    if(signs.length){
+      const c=document.createElement('canvas'); c.width=320;c.height=256;
+      const ctx=c.getContext('2d');
+      ctx.fillStyle='#174e83';ctx.fillRect(0,0,320,256);
+      ctx.strokeStyle=ctx.fillStyle='#faf8ed';ctx.lineWidth=7;
+      ctx.strokeRect(9,9,302,238);
+      ctx.font='bold 135px sans-serif';ctx.textAlign='center';ctx.fillText('P',160,125);
+      ctx.beginPath();
+      for(const x of [101,219]){ctx.moveTo(x+34,191);ctx.arc(x,191,34,0,2*Math.PI);}
+      ctx.moveTo(101,191);ctx.lineTo(138,155);ctx.lineTo(204,155);ctx.lineTo(154,191);ctx.closePath();
+      ctx.moveTo(154,191);ctx.lineTo(133,140);ctx.moveTo(119,140);ctx.lineTo(148,140);
+      ctx.moveTo(219,191);ctx.lineTo(197,134);ctx.lineTo(217,134);ctx.stroke();
+      const map=new THREE.CanvasTexture(c);map.colorSpace=THREE.SRGBColorSpace;map.anisotropy=4;
+      put('Cycle signs',box(.56,.448,.034).translate(0,1.9,0),signs,new THREE.MeshStandardMaterial({map,roughness:.72}));
+      put('Cycle posts',mergeColored([{geometry:box(.054,1.69,.054),color:'#898e90',matrix:M(0,.845,0)}]),signs);
+    }
+    surface.cycleAt=(x,z)=>sites.some(site=>Math.abs(x-site.x)<5&&Math.abs(z-site.z)<5&&
+      site.slots.some(t=>Math.abs(x-t.x)<1.22&&Math.abs(z-t.z)<1.22));
+  }
   put('Bicycles', bicycle(), bikeItems, paint);
   for (const p of bikeItems) solids.as('bicycle').segment(p.x - sin(p.rot) * 0.8, p.z - cos(p.rot) * 0.8, p.x + sin(p.rot) * 0.8, p.z + cos(p.rot) * 0.8, 0.2, 1.05);
   // vending machines
@@ -1027,9 +1571,18 @@ export function buildProps(scene, preset, surface, buildings = {}) {
       for (const [g, m, n] of [[back, backM, 'Vending light'], [pane, glassM, 'Vending glass']]) for (const mesh of instancedByArea(g, m, places, n, 60)) { mesh.castShadow = false; group.add(mesh); }
     } }
   // beside each machine, a recycling bin with two round holes, and the machine's feet
-  put('Recycling bins', mergeColored([{ geometry: box(0.42, 0.78, 0.36), color: '#dfe3e4', matrix: M(0.78, 0.41, -0.12) }, { geometry: box(0.44, 0.05, 0.38), color: '#2f66b0', matrix: M(0.78, 0.82, -0.12) },
-    ...[-0.1, 0.1].map(x => ({ geometry: cyl(0.06, 0.06, 0.01, 12), color: '#15181a', matrix: M(0.78 + x, 0.62, 0.065, 1, 1, 1, Math.PI / 2) })), { geometry: box(0.3, 0.1, 0.004), color: '#2f8a55', matrix: M(0.78, 0.36, 0.062) },
-    ...[[-0.42, 0.28], [0.42, 0.28], [-0.42, -0.28], [0.42, -0.28]].map(([x, z]) => ({ geometry: box(0.08, 0.04, 0.08), color: '#3a3d40', matrix: M(x, 0.0, z) }))]), vending.map(v => ({ x: v.x, y: v.y, z: v.z, rot: v.rot })));
+  // The box: moulded plastic with rounded corners on a dark plinth, a blue lid that overhangs with its lip, a thick rubber ring round each mouth, a grip
+  // moulded into each side; what is printed and stuck on its front is painted (recycleBinTexture).
+  { const bx = 0.78, bz = -0.12, bw = 0.46, bh = 0.86, bd = 0.38, r = 0.04, y0 = 0.05, body = '#dde1e3', lid = '#2f66b0', bins = vending.map(v => ({ x: v.x, y: v.y, z: v.z, rot: v.rot }));
+    const face = new THREE.PlaneGeometry(bw - r * 2 + 0.03, bh - 0.02).translate(bx, y0 + bh / 2, bz + bd / 2 + 0.002); { const uv = face.getAttribute('uv'); for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i)); }
+    put('Recycling bin faces', face, bins, new THREE.MeshStandardMaterial({ map: recycleBinTexture(), roughness: 0.6 }));
+    put('Recycling bins', mergeColored([{ geometry: box(bw - 0.03, y0, bd - 0.03), color: '#3a3d40', matrix: M(bx, y0 / 2, bz) },
+      { geometry: box(bw - r * 2, bh, bd), color: body, matrix: M(bx, y0 + bh / 2, bz) }, { geometry: box(bw, bh, bd - r * 2), color: body, matrix: M(bx, y0 + bh / 2, bz) },
+      ...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz]) => ({ geometry: cyl(r, r, bh, 10), color: body, matrix: M(bx + sx * (bw / 2 - r), y0 + bh / 2, bz + sz * (bd / 2 - r)), smooth: true })),
+      { geometry: box(bw + 0.03, 0.05, bd + 0.03), color: lid, matrix: M(bx, y0 + bh + 0.025, bz) }, { geometry: box(bw - 0.04, 0.025, bd - 0.04), color: lid, matrix: M(bx, y0 + bh + 0.062, bz) }, { geometry: box(bw + 0.034, 0.018, 0.02), color: '#244f8a', matrix: M(bx, y0 + bh + 0.006, bz + bd / 2 + 0.012) },
+      ...[-1, 1].map(sx => ({ geometry: new THREE.TorusGeometry(0.073, 0.014, 8, 20), color: '#1c1e20', matrix: M(bx + sx * 0.1075, y0 + bh - 0.153, bz + bd / 2 + 0.006), smooth: true })),
+      ...[-1, 1].map(sx => ({ geometry: box(0.012, 0.05, 0.16), color: '#aeb4b7', matrix: M(bx + sx * (bw / 2 + 0.002), y0 + bh - 0.2, bz) })),
+    ...[[-0.42, 0.28], [0.42, 0.28], [-0.42, -0.28], [0.42, -0.28]].map(([x, z]) => ({ geometry: box(0.08, 0.04, 0.08), color: '#3a3d40', matrix: M(x, 0.0, z) }))]), bins); }
   // torii gate
   for (const v of vending) solids.as('vending').circle(v.x + cos(v.rot) * 0.78 - sin(v.rot) * 0.12, v.z - sin(v.rot) * 0.78 - cos(v.rot) * 0.12, 0.24, 0.85);   // the recycling bin beside it
   for (const v of vending) solids.as('vending').segment(v.x - cos(v.rot) * 0.25, v.z + sin(v.rot) * 0.25, v.x + cos(v.rot) * 0.25, v.z - sin(v.rot) * 0.25, 0.36);
@@ -1061,7 +1614,7 @@ export function buildProps(scene, preset, surface, buildings = {}) {
       const h = hash2(Math.round(x * 3) + ri * 131, Math.round(z * 3)), side = h % 2 ? 1 : -1, rot = Math.atan2(dx, dz) + (side > 0 ? Math.PI : 0);
       const spot = (o, need) => { const px = x - dz * o * side, pz = z + dx * o * side; return ok(px, pz) && !junctions.near(px, pz, 6) && need(grid.at(px, pz)) && !solids.hit(px, pz, null, 0.5) ? { x: px, y: ground(px, pz), z: pz, rot } : null; };
       const kind = (h >>> 3) % 8;
-      if (road.kind === 'lane' && kind < 2) { const p = spot(edge + 0.45, c => c === C.LOT || c === C.GRASS); if (p) speedSigns.push(p); }
+      if (road.kind === 'lane' && kind < 2 && !road.busOnly && !surface.stationSquare?.beds.some(p=>Math.hypot(x-p.x,z-p.z)<17)) { const p = spot(edge + 0.45, c => c === C.LOT || c === C.GRASS); if (p) speedSigns.push(p); }
       else if (road.kind === 'lane' && kind === 2) { const p = spot(edge - 0.9, c => c >= C.ALLEY && c <= C.ARTERIAL); const beyond = grid.at(x - dz * (edge + 0.4) * side, z + dx * (edge + 0.4) * side); if (p && !(beyond >= C.ALLEY && beyond <= C.ARTERIAL) && beyond !== C.WATER && !rubbish.some(q => Math.hypot(q.x - p.x, q.z - p.z) < 90)) rubbish.push(p); }
       else if (kind === 3) { const p = spot(edge + (road.sidewalk ? -0.3 : 0.4), c => c === C.SIDEWALK || c === C.LOT); if (p && !hydrants.some(q => Math.hypot(q.x - p.x, q.z - p.z) < 120)) hydrants.push(p); }
       else if ((road.kind === 'street' || road.kind === 'arterial') && road.sidewalk && kind === 4) { const p = spot(edge - 0.4, c => c === C.SIDEWALK); if (p) crossSigns.push(p); }
@@ -1110,14 +1663,88 @@ export function buildProps(scene, preset, surface, buildings = {}) {
           const k = 0.82 + random() * 0.36; crops[kind[0]].push({ x, y: ground(x, z) + 0.05, z, rot: random() * 6.28, sx: k, sy: k * (0.9 + random() * 0.25), sz: k }); planted++; } }
       { const p = q.ring[0], c = [q.ring.reduce((t, r) => t + r[0], 0) / q.ring.length, q.ring.reduce((t, r) => t + r[1], 0) / q.ring.length], x = p[0] + (c[0] - p[0]) * 0.06, z = p[1] + (c[1] - p[1]) * 0.06; if (inside(x, z) && grid.at(x, z) === C.FARM) { buckets.push({ x, y: ground(x, z), z, rot: random() * 6.28 }); solids.as('other').circle(x, z, 0.16, 0.3); } } }
     put('Garden cabbages', mergeColored(cabbage), crops.cabbage); put('Garden leeks', mergeColored(leek), crops.leek); put('Garden tomatoes', mergeColored(tomato), crops.tomato); put('Garden greens', mergeColored(greens), crops.greens); put('Garden buckets', mergeColored(bucket), buckets); }
-  for (const poi of scene.pois || []) { if (poi.class !== 'bus') continue;
+  for (const poi of surface.transit?.stops || (scene.pois||[]).filter(p=>p.class==='bus')) {
+    const terminal=surface.transit?.bays.includes(poi);
     let near = null;
     scene.roads.forEach(road => { if (road.bridge || !['street', 'arterial', 'lane', 'avenue', 'alley'].includes(road.kind)) return;
       for (let k = 1; k < road.points.length; k++) { const [ax, az] = road.points[k - 1], [bx, bz] = road.points[k], len = Math.hypot(bx - ax, bz - az) || 1, dx = (bx - ax) / len, dz = (bz - az) / len, t = Math.max(0, Math.min(len, (poi.x - ax) * dx + (poi.z - az) * dz)), x = ax + dx * t, z = az + dz * t, d = Math.hypot(poi.x - x, poi.z - z);
         if (d < 30 && (!near || d < near.d)) near = { d, road, x, z, dx, dz, side: (poi.x - x) * -dz + (poi.z - z) * dx >= 0 ? 1 : -1 }; } });
     if (!near) continue;
-    const stop = placeBusStop(near.road, near.x, near.z, near.dx, near.dz, near.side, hash2(Math.round(poi.x), Math.round(poi.z)) % 2 === 0);
-    if (stop && !busStops.some(q => Math.hypot(q.x - stop.x, q.z - stop.z) < 12)) busStops.push(stop);
+    let stop=null;
+    if(terminal){
+      // The bench runs parallel to the kerb, with its back away from traffic.
+      const {x,z,dx,dz,road,side}=near,rot=Math.atan2(dz*side,-dx*side);
+      const c=Math.cos(rot),sn=Math.sin(rot);
+      const safe=(px,pz)=>ok(px,pz)&&!surface.wet.at(px,pz)&&!surface.deck.at(px,pz)&&
+        !solids.hit(px,pz,null,.35)&&(surface.forecourtAt(px,pz)||[C.SIDEWALK,C.PLAZA,C.PROMENADE].includes(grid.at(px,pz)));
+      search:for(const shift of [0,1.4,-1.4,2.8,-2.8,4,-4])for(const gap of [1.1,1.75,2.45]){
+        const px=x+dx*shift-sn*(road.width/2+gap),pz=z+dz*shift-c*(road.width/2+gap);
+        if(!safe(px,pz)||busStops.some(p=>Math.hypot(p.x-px,p.z-pz)<5))continue;
+        const y=ground(px,pz);
+        if(![-2.5,-1.9,-1.3,-.7,-.1].every(u=>[-1,-.5,0,.4].every(v=>{
+          const ax=px+u*c+v*sn,az=pz-u*sn+v*c;
+          return safe(ax,az)&&Math.abs(ground(ax,az)-y)<.16;
+        })))continue;
+        stop={x:px,y,z:pz,rot,shelter:poi.shelter!==false};
+        break search;
+      }
+    }
+    stop ||= placeBusStop(near.road, near.x, near.z, near.dx, near.dz, near.side, hash2(Math.round(poi.x), Math.round(poi.z)) % 2 === 0);
+    if (stop && !busStops.some(q => Math.hypot(q.x - stop.x, q.z - stop.z) < (terminal?5:12))) busStops.push({...stop,platform:poi.platform,kerb:terminal?near:null,uncovered:poi.shelter===false});
+  }
+  if(square){
+    const roofs=waitingRoofs(busStops,scene,surface);
+    for(const {x,y,z,rot,shelter,kerb} of busStops)if(shelter&&kerb){
+      group.userData.lampHeads.push([x-1.3*cos(rot)-.32*sin(rot),y+2.17,z+1.3*sin(rot)-.32*cos(rot),2.17,rot,'shelter']);
+    }
+    surface.plazaStats.canopies=roofs.length;
+    if(roofs.length){
+      const pieces=[];
+      const slab=(x,y,z,w,h,d,color)=>pieces.push({geometry:box(w,h,d),color,matrix:M(x,y,z)});
+      for(const x of [-2.02,2.02]){
+        slab(x,1.46,0,.135,3.09,.15,'#525b5d');
+        slab(x,.19,0,.22,.53,.24,'#848985');
+        slab(x,2.936,-.735,.126,.156,2.2,'#606970');
+        slab(x,2.815,-.29,.126,.128,.7,'#626765');
+        slab(x,1.33,-.079,.09,.56,.02,'#c8b26b');
+      }
+      slab(0,3.063,-.74,6.26,.112,2.52,'#bfbeb3');
+      for(const z of [-1.975,.49]){
+        slab(0,2.996,z,6.33,.255,.106,'#41545c');
+        slab(0,3.126,z,6.35,.037,.132,'#a6b1af');
+      }
+      for(let i=-4;i<=4;i++)slab(.71*i,3.128,-.74,.044,.03,2.4,'#858c8d');
+      slab(0,2.92,-1.22,5.92,.145,.145,'#657479');
+      for(const x of [-1.25,1.25])slab(x,2.842,-1.22,1.83,.042,.115,'#fcf3cf');
+      put('Terminal canopies',mergeColored(pieces),roofs);
+      for(const roof of roofs){
+        const {x,y,z,rot}=roof;
+        for(const [a,b] of roof.posts)solids.as('sign').circle(a,b,.125,3.15);
+        for(const t of [-1.25,1.25])group.userData.lampHeads.push([
+          x+t*cos(rot)-1.22*sin(rot),y+2.81,z-t*sin(rot)-1.22*cos(rot),2.81,rot,'shelter']);
+      }
+    }
+  }
+  // Only use a boarding point identifier when it was explicitly mapped.
+  // Mount the number plate over the round symbol, facing both directions.
+  if(preset.architecturalDetail){
+    const numbers=new Map();
+    for(const stop of busStops)if(stop.platform){
+      if(!numbers.has(stop.platform))numbers.set(stop.platform,[]);
+      numbers.get(stop.platform).push(stop);
+    }
+    for(const [number,items] of numbers){
+      const c=document.createElement('canvas');c.width=c.height=192;
+      const g=c.getContext('2d');
+      g.fillStyle='#193951';g.fillRect(0,0,192,192);
+      g.fillStyle='#f8f6ec';g.fillRect(7,7,178,178);
+      g.fillStyle='#123450';g.font='bold 114px sans-serif';g.textAlign='center';
+      g.fillText(String(number),96,148,158);
+      g.fillStyle='#be6b36';g.fillRect(12,160,168,14);
+      const map=new THREE.CanvasTexture(c);map.colorSpace=THREE.SRGBColorSpace;map.anisotropy=4;
+      put('Platform '+number,box(.55,.55,.088).translate(0,2.30,0),items,
+        new THREE.MeshStandardMaterial({map,roughness:.68}));
+    }
   }
   // a bus stop: the pole with its round name sign and the timetable, a bench, and at some a small shelter
   { const base = [...post(2.5, 0.032, '#e9ecee'), ...roundSign(2.3, 0.26, '#2f66b0', '#f4f4f2', 0.0), ...roundSign(2.3, 0.26, '#2f66b0', '#f4f4f2', 0.0).map(q => ({ ...q, matrix: q.matrix.clone().premultiply(new THREE.Matrix4().makeRotationY(Math.PI)) })),
@@ -1129,6 +1756,16 @@ export function buildProps(scene, preset, surface, buildings = {}) {
       ...[-1.85, -0.75].map(xx => ({ geometry: box(0.04, 0.42, 0.3), color: '#7b8185', matrix: M(xx, 0.21, -0.5) }))];
     const roof = [...[-2.2, -0.4].flatMap(xx => [{ geometry: box(0.05, 2.3, 0.05), color: '#7b8185', matrix: M(xx, 1.15, -0.8) }]), { geometry: box(2.2, 0.05, 1.3), color: '#c9d3d9', matrix: M(-1.3, 2.33, -0.3, 1, 1, 1, 0.06) }, { geometry: box(2.24, 0.06, 0.05), color: '#5a5f64', matrix: M(-1.3, 2.3, 0.36) },
       { geometry: box(1.8, 1.3, 0.02), color: '#b9d2de', matrix: M(-1.3, 1.25, -0.82) }, { geometry: box(1.8, 0.04, 0.04), color: '#7b8185', matrix: M(-1.3, 0.6, -0.82) }, { geometry: box(1.8, 0.04, 0.04), color: '#7b8185', matrix: M(-1.3, 1.9, -0.82) }];
+    if(preset.architecturalDetail){
+      const part=(x,y,z,w,h,d,color)=>roof.push({geometry:box(w,h,d),color,matrix:M(x,y,z)});
+      for(const x of [-2.2,-1.3,-.4]){
+        part(x,2.26,-.33,.047,.085,1.22,'#5d6b71');
+        part(x,1.28,-.85,.038,1.39,.06,'#79878c');
+      }
+      part(-1.3,2.33,.28,2.2,.135,.06,'#53656b');
+      part(-1.3,2.21,-.32,1.38,.042,.094,'#ebe6ce');
+      for(let i=0;i<5;i++)part(-1.3,.75+i*.26,-.797,1.77,.024,.018,'#ebeee8');
+    }
     put('Bus stops', mergeColored(base), busStops.filter(q => !q.shelter && !q.bare)); put('Bus poles', mergeColored(base.slice(0, -4)), busStops.filter(q => q.bare)); put('Bus shelters', mergeColored([...base, ...roof]), busStops.filter(q => q.shelter));
     for (const p of busStops) { solids.as('sign').circle(p.x, p.z, 0.2, 2.5); if (p.bare) continue; const c = cos(p.rot), sn = sin(p.rot), bx = p.x + c * -1.3 + sn * -0.5, bz = p.z - sn * -1.3 + c * -0.5; solids.as('sign').segment(bx - c * 0.6, bz + sn * 0.6, bx + c * 0.6, bz - sn * 0.6, 0.25, 0.8); } }
   // where the street puts out its rubbish: bags under a green net, weighted at the corners, with the notice of collection days
@@ -1150,6 +1787,32 @@ export function buildProps(scene, preset, surface, buildings = {}) {
   // Parks. A park on the map is only an outline of grass; what makes it a park is what stands in it: benches round the edge looking in, and in the
   // bigger ones a swing, a slide and a sandpit. Each piece is put only where the ground is the park's own grass and nothing else stands.
   const parkBenches = [], swings = [], slides = [], sandpits = [];
+  // Keep seats back from the kerb and clear of paths, stop poles and queues.
+  for(const stop of surface.forecourtStops||[]){
+    let best=null;
+    for(let k=0;k<24;k++){
+      const rot=k*Math.PI/12,c=cos(rot),s=sin(rot);
+      for(let d=3;d<=13;d++){
+        const x=stop.x-d*s,z=stop.z-d*c;
+        if(!surface.forecourtAt(x,z)||!ok(x,z)||solids.hit(x,z,null,1.6))continue;
+        if(parkBenches.some(b=>Math.hypot(b.x-x,b.z-z)<9))continue;
+        const y=ground(x,z);
+        const fits=[-1.55,0,1.55].every(a=>[-1,0,1.75].every(b=>{
+          const px=x+a*c+b*s,pz=z-a*s+b*c;
+          return surface.forecourtAt(px,pz)&&ok(px,pz)&&Math.abs(ground(px,pz)-y)<.11;
+        }));
+        if(!fits)continue;
+        if(!best||d<best.d)best={x,y,z,rot,d};
+        break;
+      }
+    }
+    if(best){
+      const {x,z,rot}=best,dx=cos(rot)*.75,dz=-sin(rot)*.75;
+      parkBenches.push(best);
+      solids.as('bench').segment(x-dx,z-dz,x+dx,z+dz,.3,.9);
+    }
+  }
+  group.userData.stationSeats=parkBenches.length;
   { const edgeDist = (x, z, ring) => { let d = Infinity; for (let i = 0; i < ring.length; i++) { const [ax, az] = ring[i], [bx, bz] = ring[(i + 1) % ring.length], ux = bx - ax, uz = bz - az, l2 = ux * ux + uz * uz || 1, t = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / l2)); d = Math.min(d, Math.hypot(x - ax - t * ux, z - az - t * uz)); } return d; };
     const parkGround = (x, z) => { const v = grid.at(x, z); return (v === C.GRASS || v === C.PLAY) && ok(x, z) && !surface.wet.at(x, z); };
     for (const area of scene.areas || []) {
