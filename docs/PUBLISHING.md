@@ -7,7 +7,7 @@ Links in the README, the Colab notebook and `package.json` assume these names:
 
 - Account: `ntakafumi`
 - Repository: `hakoniwa-city`
-- Branch: `release-0.3.0-rc5`
+- Branch: `main`
 
 If yours differ, see "Changing the names" at the end.
 
@@ -22,26 +22,32 @@ node tools/publish-check.mjs
 It runs the tests, rebuilds the single-file build, and checks that no real map data has slipped into what will be published.
 When it prints "No problems found", you can upload.
 
-## 2. Create the repository and push
+## 2. Update an existing repository
+
+Push changes to a working branch and open a pull request into `main`.
+Check the tests and the files to publish before merging.
+For a release, select the updated commit on `main` and use the version from `package.json` prefixed with `v` as the tag.
+
+### For a new repository
 
 Create an empty public repository named `hakoniwa-city` on GitHub (do not add a README or license there). Then, in this folder:
 
 ```
-git init -b release-0.3.0-rc5
+git init -b main
 git add .
 git commit -m "HakoniwaCity 0.3.0"
 git remote add origin https://github.com/ntakafumi/hakoniwa-city.git
-git push -u origin release-0.3.0-rc5
+git push -u origin main
 ```
 
 - `examples-local/` (data built from real maps) is excluded by `.gitignore` and will not be uploaded.
 - Uploading through the browser also works, but files whose names start with a dot (`.github`, `.gitignore`) are easy to miss. The commands above or GitHub Desktop are safer.
 
-## 3. Turn on after uploading
+## 3. Check after uploading
 
 | What | Where | Result |
 |---|---|---|
-| Test RC5 | Download this branch as a ZIP, unzip it and open `dist/hakoniwa.html` | The live GitHub Pages site stays unchanged |
+| Test the browser build | Download this branch as a ZIP, unzip it and open `dist/hakoniwa.html` | The live GitHub Pages site stays unchanged |
 | Actions | Actions tab | Tests and the single-file build run on every push |
 | Description | About, at the top right of the repository | e.g. "Walkable 3D towns from maps, with three.js". Put the Pages URL under Website |
 

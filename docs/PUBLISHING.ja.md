@@ -7,7 +7,7 @@ README・Colab ノートブック・`package.json` の中のリンクは、次�
 
 - アカウント: `ntakafumi`
 - リポジトリ名: `hakoniwa-city`
-- ブランチ: `release-0.3.0-rc5`
+- ブランチ: `main`
 
 違う名前にするときは、最後の「名前を変えるとき」を見てください。
 
@@ -22,27 +22,34 @@ node tools/publish-check.mjs
 テスト、1ファイル版の作り直し、公開対象に実在の地図データが混ざっていないかの確認をまとめて行います。
 「No problems found」と出れば上げられます。
 
-## 2. リポジトリを作って上げる
+## 2. 既存のリポジトリを更新する
+
+変更を作業用のブランチにプッシュし、`main` 宛てのプルリクエストを作ります。
+テスト結果と公開するファイルを確認してからマージします。
+リリースを作るときは、更新後の `main` のコミットを選びます。
+タグと `package.json` のバージョンを照合し、タグの先頭には `v` を付けます。
+
+### 新しいリポジトリを作る場合
 
 GitHub で `hakoniwa-city` という名前の空のリポジトリを作ります(README やライセンスは追加しない。Public)。
 そのあと、このフォルダーで次を実行します。
 
 ```
-git init -b release-0.3.0-rc5
+git init -b main
 git add .
 git commit -m "HakoniwaCity 0.3.0"
 git remote add origin https://github.com/ntakafumi/hakoniwa-city.git
-git push -u origin release-0.3.0-rc5
+git push -u origin main
 ```
 
 - `examples-local/`(祇園四条など、実在の地図から作ったデータ)は `.gitignore` で外してあるので、上がりません。
 - ブラウザの「ファイルをアップロード」でも上げられますが、`.github` と `.gitignore` のような名前がドットで始まるものが漏れやすいので、上のコマンドか GitHub Desktop をおすすめします。
 
-## 3. 上げたあとに有効にするもの
+## 3. 公開後に確認する項目
 
 | すること | 場所 | できること |
 |---|---|---|
-| RC5 の動作確認 | このブランチの ZIP を展開し、`dist/hakoniwa.html` を開く | 公開中の GitHub Pages は変更しない |
+| ブラウザ版の動作確認 | このブランチの ZIP を展開し、`dist/hakoniwa.html` を開く | 公開中の GitHub Pages は変更しない |
 | Actions の結果を見る | Actions タブ | push のたびにテストと1ファイル版の作成が走る |
 | 説明を入れる | リポジトリ右上の About | 例:「地図から歩ける3D箱庭をつくる three.js ライブラリ」。Website に Pages の URL |
 
