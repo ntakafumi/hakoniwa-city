@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import { frameBudgetStep as next } from '../src/style/frame-budget.js';
+let step = 0;
+for (let i=0;i<20;i++) step = next(step, 59, false);
+assert.equal(step, 0);
+step = next(step, 28, false);
+assert.equal(step, .5);
+assert.equal(next(step, 60, false), .5);
+assert.equal(next(step, 25, false), .5);
+step = next(step, 22, false);
+assert.equal(step, 1);
+assert.equal(next(step, 20, true), 1);
+assert.equal(next(step, 18, true), 2);
+assert.equal(next(0, 26, true), 0);
+console.log('Sustained monitoring, intermediate shadow budget and light mode passed');
