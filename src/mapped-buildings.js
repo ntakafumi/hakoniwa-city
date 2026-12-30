@@ -1,3 +1,4 @@
+import {hallTags,precinctOffice} from './precinct-use.js';
 import {envelope} from './style/street-finish.js';
 // Tile features have no stable building ID. Match only isolated, similar footprints.
 import { centroid, polygonArea, distToPolyline } from './geo.js';
@@ -27,12 +28,16 @@ export function readBuilding(e,X,Z) {
   if(height && +height[1]>=2.2 && +height[1]<=1000) record.height=+height[1];
   const levels=Number(t['building:levels']);
   if(Number.isInteger(levels)&&levels>0&&levels<=200) record.levels=levels;
+  if(t.building==='roof') record.roofOnly=true;
   if(kinds.has(t.building)) record.kind=kinds.get(t.building);
+  const use=hallTags(t),annex=precinctOffice(t);
+  if(annex)record.precinctOffice=annex;
+  else if(use)record.hallUse=use;
   const style={};
   for(const [key,value] of [['roofShape',roofs.get(t['roof:shape'])],['wall',colour(t['building:colour'])],['roof',colour(t['roof:colour'])]])
     if(value) style[key]=value;
   if(Object.keys(style).length) record.style=style;
-  if(record.builtYear||record.fabric||record.height||record.levels||record.kind||record.style) return record;
+  if(record.roofOnly||record.builtYear||record.fabric||record.height||record.levels||record.kind||record.precinctOffice||record.hallUse||record.style) return record;
 }
 
 export function matchBuildings(tiles,records) {

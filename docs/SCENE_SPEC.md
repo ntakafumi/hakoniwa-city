@@ -53,7 +53,8 @@ z = -(lat - lat0) × 111320
 | `rings` | Footprint. The first ring is the outline; later rings are holes such as courtyards |
 | `kind` | Type; a name from the preset's `kinds` (`house`, `townhouse`, `shop`, `apartment`, `office`, `tower`, `public`, `warehouse`, `temple`, `shrine`, `shed`) |
 | `height`, `levels` | Height in metres and number of floors |
-| `known` | `true` if the height came from the map; `false` means it was estimated from the type |
+| `known` | `true` if the height came from the map; `false` means it is an estimate, not a measurement |
+| `heightMethod`, `heightEstimate` | Optional estimate provenance. `neighbor-plateau-median-cap5m` means at least three distinct, similarly sized, same-kind PLATEAU buildings within 200 m supply a median; the change from the preset height is capped at 5 m. `heightEstimate` records the number of reference buildings, maximum distance and median. Heights with source evidence or explicit storeys are never overwritten. |
 | `seed` | Random seed for colours and decoration. The same seed always gives the same look |
 | `road` | Index into `roads` of the road the building faces. The entrance and sign go on that side |
 | `tags` | Hints taken from nearby points of interest (`shop`, `worship`, `lodging`, `public`) |
@@ -96,3 +97,7 @@ z = -(lat - lat0) × 111320
 
 The order of `buildings` and their `rings`, the `points` of `roads`, `water` and `terrain` are the basis of the terrain and of collision.
 To change only how things look, use `style` and `extras`.
+
+
+## Recorded road width (diagnostics only)
+Optional `scene.roadWidthEvidence` records explicit OSM width tags matched against complete local road centerlines, direction and ground layer. The observed width is not field-verified and never changes rendered width, vehicle lanes, collisions or vegetation. Records contain the OSM way/source, retrieval date, maximum centerline discrepancy and coverage; `centerlineKey` guards stale metadata. Spatial queries expose `fields.observedWidth` separately from `fields.width`; simulation exports expose the observations separately. Only unambiguous matches are included. Absence of a record does not imply absence of a real-world measurement.

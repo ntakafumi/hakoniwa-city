@@ -1,3 +1,22 @@
+import {detailRange} from './detail-range.js';
+import {rimHeight,hillsideTrees,hillAir} from './style/hillside.js';
+import {terrainBeyond} from './terrain-profile.js';
+import {ridgePanorama,atSkyDepth} from './style/ranges.js';
+import {incense} from './landmarks/incense.js';
+import {precinctGround} from './landmarks/precinct-ground.js';
+import {groundFocus} from './ground-update.js';
+import {gardenCourt,courtPlanting} from './landmarks/garden-court.js';
+import {placePlanetaria} from './landmarks/planetarium.js';
+import {makeClockFaces} from './landmarks/clock.js';
+import {fountainApproaches} from './landmarks/basins.js';
+import {fountains} from './landmarks/fountain.js';
+import {sameLightingScene} from './atmosphere.js';
+import {perimeterCover} from './style/rim-cover.js';
+import { parkGarden } from './park-garden.js';
+import { parkRides } from './park-rides.js';
+import { treeDistance } from './tree-distance.js';
+import { bankCover } from './banks.js';
+import { parkTracks } from './park-tracks.js';
 import { stationSquare, clearWalks } from './station-square.js';
 import {edgePavement} from './style/edge-pavement.js';
 import {edgeWalk} from './edge-walk.js';
@@ -8,6 +27,7 @@ import {skyAccess} from './style/sky-access.js';
 import {attachSkyAccess,attachStreetBounce} from './style/surfaces.js';
 import {neighbourhood,distantDistrict,fringeGround} from './style/district.js';
 // Assembles the whole 3D town from a scene spec and a preset.
+import { windowSchedule, occupiedRooms } from './style/occupied-rooms.js';
 import * as THREE from 'three';
 import { findJunctions } from './junctions.js';
 import { exportSim as exportSimData } from './sim-export.js';
@@ -22,7 +42,7 @@ import { buildBuildings } from './buildings.js';
 import { buildTrees, buildProps, buildLotEdges, buildShore } from './scatter.js';
 import { skyTexture } from './textures.js';
 import { streetLight, groundContact } from './style/street-light.js';
-import { buildPrecipitation, buildGlows, buildSpills, timeAt } from './atmosphere.js';
+import { buildPrecipitation, buildGlows, buildSpills, lightingAt } from './atmosphere.js';
 import { lifeTime, buildNearGrass, buildBirds, buildAir, buildMist, buildRainbow, buildSkyShow } from './life.js';
 
 export function buildWorld(scene, preset, options = {}) {
@@ -30,29 +50,67 @@ export function buildWorld(scene, preset, options = {}) {
   const info=buildingInfo(scene),plan=findCourts(scene,info);
   // The fan of steel members is overhead. Only the hall and actual pads
   // flatten terrain and block pedestrians at street level.
-  const site=plan.overhead.size?{...scene,buildings:scene.buildings.filter(b=>!plan.overhead.has(b))}:scene;
+  // Keep the original polygons in the scene for GIS queries and export.
+  // Only the ground-level occupancy differs under open roofs.
+  // Elevated galleries can span natural slopes. Only a ground-level
+  // shelter implies a paved floor under the mapped roof.
+  const paved=[...plan.roofs].filter(([,m])=>m.source==='catalogue' && m.pave)
+    .map(([b])=>({kind:'plaza',rings:b.rings}));
+  paved.push(...plan.access.courts);
+  const groundScene=paved.length?{...scene,areas:[...scene.areas,...paved]}:scene;
+  const site=plan.overhead.size||plan.access.footprints.size?
+    {...groundScene,buildings:scene.buildings.filter(b=>!plan.overhead.has(b)).flatMap(b=>plan.access.footprints.get(b)||b)}:groundScene;
   const surface = buildSurface(site, preset);
   layCourts(scene,surface,plan);
+  surface.landmarkWalk=plan.access.clear;
   const city = new THREE.Group();
   city.name = 'City';
   city.userData = { location: scene.name, units: 'metres', size: scene.size, center: scene.center, preset: preset.name,
     attribution: (scene.credits || []).map(c => `${c.text} ${c.link || ''}`.trim()).join(' / '), generator: 'HakoniwaCity', proceduralDetails: true };
   // Reserve parking and station space before choosing entrances. Paint
   // the terrain once the exact door positions and occupancies are known.
-  const paint=groundPainter(scene,preset,surface);
+  const paint=groundPainter(groundScene,preset,surface);
   const water = buildWater(scene, preset, surface);
   claimBridges(scene, surface);                                          // bridges that a landmark builds itself
   const bridges = buildBridges(scene, preset, surface);
+  const rides=parkRides(scene,surface,preset.mood?.night);
+  if(rides.group)city.add(rides.group);
   const buildings = buildBuildings(scene, preset, surface, info);
+  // Opening a scene and scrubbing to the same hour must agree at twilight.
+  const shopLightAt = T => T.night ? 1 : 1-THREE.MathUtils.smoothstep(T.sunDirection[1],-.06,.28);
+  if (Number.isFinite(preset.mood?.sunDirection?.[1])) buildings.shopDusk.value = shopLightAt(preset.mood);
+  city.userData.attribution=(scene.credits||[]).map(c=>[c.text,c.link].filter(Boolean).join(' ')).join(' / ');
+  if(preset.architecturalDetail && surface.parkContext.hasParks)
+    surface.parkGarden=parkGarden(scene,surface);
   if(preset.architecturalDetail && surface.transit?.bays.length>=3)surface.stationSquare=stationSquare(scene,surface);
+  if(preset.architecturalDetail && (scene.terrain || scene.groundHints?.green?.length))
+    surface.bank=bankCover(scene,surface);
+  if(preset.architecturalDetail && (surface.formalPools?.size||surface.rotunda)){
+    surface.surveyRoots=scene.plateauTrees;
+    surface.gardenCourt=gardenCourt(surface,preset);
+    for(const court of surface.gardenCourt?.gardens||[surface.gardenCourt]){
+      const planting=courtPlanting(court);
+      if(planting)city.add(planting);
+    }
+    delete surface.surveyRoots;
+  }
+  if(preset.architecturalDetail && preset.conditions?.weather!=='snow')surface.stoneApproaches=precinctGround(scene,surface);
+  surface.planRestAreas?.(); delete surface.planRestAreas;
   const ground=buildGround(scene,preset,surface,options,paint);
-  const trees = buildTrees(scene, preset, surface, buildings.planters, buildings.lots);
+  const treeDetail=treeDistance();
+  const trees = buildTrees(scene, preset, surface, buildings.planters, buildings.lots,treeDetail);
   const props = buildProps(scene, preset, surface, buildings);
   const lotEdges = buildLotEdges(scene, preset, surface, buildings.lots);
   const railway = buildRails(scene, preset, surface);
   const deckGuards = buildDeckGuards(preset, surface);                  // (after the railway: its platforms and stairs are decks too)
   city.add(...[ground, bridges, railway, deckGuards, buildKerbs(scene, preset, surface), buildings.group, trees, props, lotEdges, buildShore(scene, preset, surface)].filter(Boolean));   // a town with no water has no shore, one with no railway no trains
   if (water) city.add(water);
+  placePlanetaria(city,surface,preset.mood?.night);
+  const clockFaces=makeClockFaces(surface,city,preset.conditions?.hour);
+  const pools=fountains(surface,lifeTime,preset.mood?.night);
+  if(pools){city.add(pools);fountainApproaches(surface);}
+  const coaster = parkTracks(scene, surface);
+  if (coaster) city.add(coaster);
 
   // sky and light (not part of the GLB export)
   let walkSurface=null,paintEdge=null;
@@ -83,15 +141,50 @@ export function buildWorld(scene, preset, options = {}) {
     { const ocean = (scene.water || []).some(w => w.kind === 'ocean'), stepLen = scene.size / n, m0 = rim.length; if (!ocean) wl.fill(NaN); else for (let i = 0; i < m0; i++) { if (Number.isNaN(wl[i]) || !Number.isNaN(wl[(i + m0 - 1) % m0])) continue; let len = 0; while (len < m0 && !Number.isNaN(wl[(i + len) % m0])) len++; if (len * stepLen < 40) for (let k = 0; k < len; k++) wl[(i + k) % m0] = NaN; } }
     const wet = wl.filter(v => !Number.isNaN(v)), sorted = hs.slice().sort((p, q) => p - q), base = wet.length ? Math.min(...wet) - 0.1 : sorted[Math.floor(sorted.length * 0.15)];
     const G = preset.ground, land = new THREE.Color(G.lot).lerp(new THREE.Color(G.grass), 0.1).lerp(new THREE.Color(mood.fog), 0.5), sea = new THREE.Color(scene.water?.some(w => w.kind === 'ocean') ? (preset.water?.seaColor || '#4f8dab') : (preset.water?.color || '#4a9aa6')).lerp(new THREE.Color('#ffffff'), 0.18).multiplyScalar(1.3);   /* (measured against the town's own sea by day and at dusk: the water there is lighter than its colour, being clear over sand) */
-    // (it claims nothing about what is out there: one plain tone of open ground, thinning out to nothing by 700 m, so that the sky's own horizon shows)
-    sea.r *= 0.6; sea.g *= 0.91; sea.b *= 1.03;   /* (a middle value: it matches the sea at dusk and is a little pale by day) */
-    if (mood.beyond !== false) land.copy(new THREE.Color('#6f6e6a').lerp(new THREE.Color(mood.fog), 0.3));                    // (under the roofs that carry on, the ground is street and yard, not open sand)
-    const rings = [0, 25, 80, 220, 420, 700, scene.size * 3.2], fade = [1, 1, 0.92, 0.62, 0.25, 0, 0], pos = [], col = [], idx = [], ease = t => { t = Math.min(1, t); return t * t * (3 - 2 * t); };
-    rings.forEach((d, r) => rim.forEach((p, i) => { const w = !Number.isNaN(wl[i]), k = (half + (w && !d ? -0.5 : d)) / half,   /* (under the sea's own edge the apron starts half a metre inside, or the bare bed shows as a pale strip where the water's mesh stops) */ y = w ? wl[i] - 0.06 : base + (hs[i] - 0.06 - base) * (1 - ease(d / 220)); pos.push(p[0] * k, y, p[1] * k); const c = w ? sea : land; col.push(c.r, c.g, c.b, w ? 1 : fade[r]); }));   /* (the sea does not thin out: it runs on to its own horizon) */
-    // (two meshes: the sea is solid and writes depth like any ground, so the finishing passes treat it as ground; the land thins out, so it is drawn as glass)
+    sea.r *= 0.6; sea.g *= 0.91; sea.b *= 1.03;
+    const snowCover=preset.conditions?.weather==='snow', duskLand=mood.night?'#585c65':'#92938a';
+    if (mood.beyond !== false)land.copy(new THREE.Color(snowCover?'#e2e8ee':duskLand)
+      .lerp(new THREE.Color(mood.fog),snowCover ? .13 : .18));
+    // Carry real edge heights with enough subdivisions to support walking.
+    // Keep the land opaque through the measured band. Otherwise the post
+    // pass sees bare sky behind the ground and bypasses its tone mapping.
+    const relief=terrainBeyond(scene);
+    const rimEdge=preset.architecturalDetail?fringePlan(scene.fringe,half):null;
+    const rings=[0,9,22,41,65,94,128,163,197,220,278,359,443,524,630,760,910,Math.max(1000,scene.size*3.2)];
+    if(relief){
+      for(let i=0;i<rings.length-2;i++){
+        if(rings[i+1]-rings[i]>42)rings.splice(i+1,0,Math.round((rings[i+1]+rings[i])/2));
+      }
+    }
+    const pos=[],col=[],idx=[],ease=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);};
+    const lightLand=new THREE.Color(mood.fog);
+    // Preserve the exact walkable road extension. Beyond it, blend into
+    // the surrounding survey in the same datum as the centre. Use this
+    // same function for every building base and stand of trees.
+    const rimY=(x,z,d,fallback)=>{
+      if(!relief||d<=125)return fallback;
+      const q=relief(x,z);
+      if(q===null)return fallback;
+      const a=ease((d-125)/97)*(1-ease((Math.max(Math.abs(x),Math.abs(z))-1280)/240));
+      return fallback+(q-fallback)*a;
+    };
+    const flank=new THREE.Color(snowCover?'#b7c4c7':mood.night?'#405049':'#65785b');
+    rings.forEach(d=>rim.forEach((p,i)=>{
+      const w=!Number.isNaN(wl[i]),k=(half+(w&&!d?-.5:d))/half;
+      const x=p[0]*k,z=p[1]*k;
+      const y=w?wl[i]-.06:rimY(x,z,d,base+(hs[i]-.06-base)*(1-ease(d/220)));
+      pos.push(x,y,z);
+      const tone=w?sea:land.clone().lerp(lightLand,.45*ease((d-110)/630));
+      if(!w&&relief&&d>125&&y>base+13){
+        const forest=rimEdge?.landAt?.(x,z)===C.WOOD;
+        tone.lerp(flank,ease((d-125)/95)*(forest?.55:.83*ease((y-base-13)/55)));
+      }
+      col.push(tone.r,tone.g,tone.b,w?1:1-ease((d-(relief?675:465))/430));
+    }));
     const m = rim.length, seaIdx = [], wetAt = i => !Number.isNaN(wl[i % m]); for (let r = 0; r + 1 < rings.length; r++) for (let i = 0; i < m; i++) { const a = r * m + i, b = r * m + (i + 1) % m, c = a + m, e = b + m; (wetAt(i) && wetAt(i + 1) ? seaIdx : idx).push(a, b, c, b, e, c); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4)); g.setIndex(idx); g.computeVertexNormals();
-    const apron = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide })); apron.name = 'Land beyond'; apron.frustumCulled = false; apron.renderOrder = -4; environment.add(apron);
+    const apron = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: true, alphaTest:.005, side: THREE.DoubleSide })); apron.name = 'Land beyond'; apron.frustumCulled = false; apron.renderOrder = -4; environment.add(apron);
+    if(relief&&!snowCover)hillAir(apron.material,true);
     // The town beyond. Seen from the air (a camera coming down from a height) the square of the map used to lie on bare ground. Where the map's own edge is
     // built up, roofs carry on past it: plain houses in blocks with streets between, thinning out and paling into the haze by 600 m. A stand-in, not map
     // data (it says only "the town goes on"): nothing stands where the edge is water, wood or field. Only mapped road extensions are walkable. Excluded from simulation exports. mood.beyond: false leaves it out.
@@ -117,84 +210,118 @@ export function buildWorld(scene, preset, options = {}) {
           const run = new THREE.Mesh(g2, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })); run.name = 'Railway beyond'; run.frustumCulled = false; environment.add(run); } }
       const items = [], M = new THREE.Matrix4(), Q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
       const district=preset.architecturalDetail?neighbourhood(scene):null;
-      const urbanEdge=district && scene.buildings.length>scene.size*scene.size*.00052;
-      const canopy=[];
-      const edge=district?fringePlan(scene.fringe,half):null;
+      const surroundings=district?perimeterCover(scene,surface):null;
+      const canopy=[],sampleRim=rimHeight(pos,rings,m,half);
+      const edge=rimEdge;
       if(edge){
         for(const [x,z,w,dp,rot,height] of edge.blocks){
           const m=Math.max(Math.abs(x),Math.abs(z)),k=half/m,d=m-half;
           const u=inside(x*k),v=inside(z*k),r=rnd(Math.round(x),Math.round(z),7);
-          const y=base+(surface.heightAt(u,v)-base)*(1-ease(d/220));
+          const y=sampleRim(x,z,rimY(x,z,d,base+(surface.heightAt(u,v)-base)*(1-ease(d/220))));
           const floors=1+Math.floor(r*1.5+district(u,v)*3+Math.min(3,w*dp/360));
           const h=height||3.15*floors;
           items.push({mapped:true,x,y,z,w,dp,rot,h,tall:h>=12,setback:d,pale:ease(d/reach)*.72,tone:Math.floor(r*64)});
         }
         environment.userData.fringeCount=edge.blocks.length;
-        fringeGround(apron,edge,scene.size);
+        fringeGround(apron,edge,scene.size,preset.conditions?.weather==='snow');
+        environment.userData.fringeReach=edge.reach;
+      }
+      const winter=snowCover;
+      const leaves=winter?['#a3aba9','#c7ccd0','#909793','#b3bec0']:
+        preset.conditions?.season==='autumn'?['#747637','#7e663d','#536445','#685742']:
+        ['#4f6547','#758454','#3f5b43','#637652'];
+      const sprout=(x,z,i,j,d,y,scale)=>{
+        const radius=(3.6+3.45*rnd(i,j,19))*scale;
+        canopy.push({x,ground:y,z,sx:radius*1.1,sy:radius*(.83+.64*rnd(i,j,28)),sz:radius,
+          color:leaves[Math.floor(rnd(i,j,21)*4)]});
+      };
+      // Real woods and grass on the loaded tiles. Neighbourhoods outside
+      // coverage are handled by a separate, explicitly scenic fallback.
+      if(edge?.plantAt){
+        const stride=8.47,limit=Math.ceil((half+edge.reach)/stride);
+        for(let i=-limit;i<limit;i++)for(let j=-limit;j<limit;j++){
+          const x=(i+.12+.76*rnd(i,j,27))*stride,z=(j+.12+.76*rnd(i,j,41))*stride;
+          const m=Math.max(Math.abs(x),Math.abs(z)),d=m-half;
+          if(d<9)continue;
+          const code=edge.plantAt(x,z);
+          if((code!==C.WOOD && code!==C.GRASS) || rnd(i,j,12)>(code===C.WOOD?.96:.16))continue;
+          const k=half/m,y=rimY(x,z,d,base+(surface.heightAt(inside(x*k),inside(z*k))-base)*(1-ease(d/220)));
+          sprout(x,z,i,j,d,y,code===C.WOOD?1:.76);
+        }
+
       }
       for (let i = -N; i < N; i++) for (let j = -N; j < N; j++) {
         if (((i % 9) + 9) % 9 === 0 || ((j % 6) + 6) % 6 === 0) continue;                                   // the streets between the blocks
         const x = (i + 0.5 + (rnd(i, j, 2) - 0.5) * 0.25) * cellSize, z = (j + 0.5 + (rnd(i, j, 3) - 0.5) * 0.25) * cellSize, m = Math.max(Math.abs(x), Math.abs(z)), d = m - half;
         if(d<4 || d>reach || edge?.covers(x,z))continue;
         const density=district?district(x*half/m,z*half/m):0;
-        const loss=district ? .048+.67*ease(Math.max(0,d-340)/300):.07+.85*ease(Math.max(0,d-260)/380);
+        const loss=edge && edge.reach>200 && d>edge.reach ? .83+.17*ease((d-edge.reach)/120) : district ? .048+.67*ease(Math.max(0,d-340)/300):.07+.85*ease(Math.max(0,d-260)/380);
         if(rnd(i,j,1)<loss)continue;
         if (railRuns.some(r => { const t = (x - r.x) * r.dx + (z - r.z) * r.dz; return t > -8 && Math.abs((x - r.x) * -r.dz + (z - r.z) * r.dx) < 8.5; })) continue;   // (clear of the tracks)
         const k = half / m, at = f => surface.classAt(inside(x * k * f), inside(z * k * f));
-        // Sample a strip, not just a radial line. A single gap between lots
-        // otherwise carves a large empty wedge in the distant neighbourhood.
-        if (!BUILT.has(at(.985)) || !BUILT.has(at(.93))) {
-          if(!preset.architecturalDetail || surface.wet.at(inside(x*k),inside(z*k)))continue;
-          const ux=-z/m,uz=x/m;
-          let developed=0;
-          for(const t of [-22,-11,0,11,22]) for(const f of [.97,.9]){
-            if(BUILT.has(surface.classAt(inside(x*k*f+ux*t),inside(z*k*f+uz*t))))developed++;
+        // Do not extrapolate a street grid up the steep unobserved
+        // slope behind a coastal town. Mapped blocks above take priority.
+        if(relief&&d>132){
+          const h=relief(x,z),z0=relief(x,z-24),x0=relief(x-24,z);
+          if(h!=null&&z0!=null&&x0!=null&&Math.hypot(h-z0,h-x0)>5.2){
+            if(rnd(i,j,64)<.65)sprout(x,z,i,j,d,rimY(x,z,d,base),1.17);
+            continue;
           }
-          if(developed<6){
-            // Do not project a small city park to the horizon. Keep the
-            // mapped edge open and return to blocks beyond a belt of trees.
-            const protectedLand=[C.SAND,C.FARM,C.WATER];
-            if(!urbanEdge || [at(1),at(.985),at(.93)].some(v=>protectedLand.includes(v)))continue;
-            const greenDepth=([at(.985),at(.93)].includes(C.WOOD)?155:65)+50*rnd(Math.floor(i/6),Math.floor(j/6),16);
-            if(d<greenDepth){
-              const y=base+(surface.heightAt(inside(x*k),inside(z*k))-base)*(1-ease(d/220));
-              if(d>8 && rnd(i,j,18)>.14){
-                const r=4+rnd(i,j,19)*3;
-                canopy.push({x,y:y+r*.6,z,sx:r,sy:r*.83,sz:r*.95,color:['#536848','#697c50','#425f45','#607250'][Math.floor(rnd(i,j,21)*4)]});
-              }
-              continue;
+        }
+        if(surroundings){
+          const use=surroundings(x,z,d,rnd(Math.floor(i/7),Math.floor(j/5),16),rnd(i,j,20));
+          if(use==='open')continue;
+          if(use==='grove'){
+            if(d>8){
+              const y=rimY(x,z,d,base+(surface.heightAt(inside(x*k),inside(z*k))-base)*(1-ease(d/220)));
+              sprout(x,z,i,j,d,y,1);
             }
+            continue;
           }
-        }                                         // only where the map's own edge is town
-        const y = base + (surface.heightAt(inside(x * k), inside(z * k)) - 0.06 - base) * (1 - ease(d / 220)), tall = d > 300 && rnd(i, j, 4) < 0.04;   // (nothing tall and plain close to the town, where it would stand over the real roofs)
+        } else if(!BUILT.has(at(.985))||!BUILT.has(at(.93))) continue;
+        const y = rimY(x,z,d,base + (surface.heightAt(inside(x * k), inside(z * k)) - 0.06 - base) * (1 - ease(d / 220))), tall = d > 300 && rnd(i, j, 4) < 0.04;   // (nothing tall and plain close to the town, where it would stand over the real roofs)
         if(district){
           const cluster=rnd(Math.floor(i/5),Math.floor(j/4),17);
           const mix=density*(.48+cluster*.86);
           const rise=d>90 && rnd(i,j,13)<.012+mix*.058 && cluster>.48;
           const floors=rise?5+Math.floor(rnd(i,j,14)*(4+mix*8)):
             1+Math.floor(rnd(i,j,7)*1.36+mix*4.1+rnd(i,j,15)*.78);
-          items.push({i,j,x,y,z,w:7.1+rnd(i,j,5)*2.05,dp:7.2+rnd(i,j,6)*1.96,
+          // Tighten existing frontage in dense blocks without occupying empty sites.
+          const infill=.72*density*ease((d-40)/100);
+          const w=7.1+rnd(i,j,5)*2.05,dp=7.2+rnd(i,j,6)*1.96;
+          const margin=Math.max(Math.abs(x-(i+.5)*cellSize),Math.abs(z-(j+.5)*cellSize));
+          const room=Math.max(0,(cellSize-2*margin)/1.04-Math.max(w,dp));
+          const extra=Math.min(infill,room);
+          items.push({i,j,x,y,z,w:w+extra,dp:dp+extra*.55,
             h:floors*3.15+rnd(i,j,8)*.65,tall:floors>=4,turn:rnd(i,j,9)<.5,
             setback:d,pale:ease(d/reach)*.72,tone:Math.floor(rnd(i,j,10)*64)});
           continue;
         }
         items.push({ x, y, z, w: tall ? 9 + rnd(i, j, 5) * 5 : 6.4 + rnd(i, j, 5) * 3.4, dp: tall ? 9 + rnd(i, j, 6) * 4 : 6.4 + rnd(i, j, 6) * 3.2, h: tall ? 11 + rnd(i, j, 7) * 16 : (rnd(i, j, 7) < 0.3 ? 3.1 : 5.9) + rnd(i, j, 8) * 0.9, tall, turn: rnd(i, j, 9) < 0.5, pale: ease(d / reach) * 0.9, tone: Math.floor(rnd(i, j, 10) * 64) });
       }
-      if(canopy.length){
-        const trees=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,0),new THREE.MeshLambertMaterial(),canopy.length);
-        trees.name='Park beyond';
-        canopy.forEach((t,k)=>{
-          trees.setMatrixAt(k,M.makeScale(t.sx,t.sy,t.sz).setPosition(t.x,t.y,t.z));
-          trees.setColorAt(k,new THREE.Color(t.color));
-        });
-        environment.add(trees);
+      // Sparse scenery beyond mapped cover, with no new streets,
+      // recorded tree IDs or solids.
+      if(relief){
+        const step=14.7,band=Math.ceil(Math.min(1350,half+885)/step);
+        for(let i=-band;i<band;i++)for(let j=-band;j<band;j++){
+          const x=(i+.93*rnd(i,j,67))*step,z=(j+.93*rnd(i,j,68))*step;
+          const m=Math.max(Math.abs(x),Math.abs(z)),d=m-half;
+          if(d<reach-25||d>860||edge?.covers(x,z)||rnd(i,j,12)<.21+.77*ease((d-705)/160))continue;
+          const y=relief(x,z);
+          if(y==null||y<base+42||rnd(i,j,17)>ease((y-base-42)/68))continue;
+          sprout(x,z,i,j,d,y,1.67);
+        }
       }
+      hillsideTrees(environment,canopy,half,reach,haze,sampleRim);
+      // A mountain road can continue beyond an edge with no buildings.
+      if(district&&!items.length)walkSurface=edgeWalk(surface,edge,pos,idx,wetAt,m,items);
       if (items.length) {
         const v = [[-0.5, 0, -0.5], [0.5, 0, -0.5], [0.5, 0, 0.5], [-0.5, 0, 0.5], [0, 1, -0.5], [0, 1, 0.5]], tri = [[0, 3, 5], [0, 5, 4], [1, 4, 5], [1, 5, 2], [0, 4, 1], [3, 2, 5]];
         const roof = new THREE.BufferGeometry(); roof.setAttribute('position', new THREE.Float32BufferAttribute(tri.flat().flatMap(n => v[n]), 3)); roof.computeVertexNormals();
         if(district) {
-          distantDistrict(environment,items,roof,haze,wallTones,roofTones,mood.night);
+          distantDistrict(environment,items,roof,haze,wallTones,roofTones,mood.night,buildings.shopDusk);
           walkSurface=edgeWalk(surface,edge,pos,idx,wetAt,m,items);
+
           if(walkSurface)paintEdge=edgePavement(environment,apron,edge,scene.size);
         }
         else {
@@ -222,6 +349,8 @@ export function buildWorld(scene, preset, options = {}) {
   let skyline = null;
   if (scene.horizon && Math.max(...scene.horizon.tan) > 0.012) {
     const { tan, step } = scene.horizon, n = tan.length, R = scene.size * 0.5 * 1.5 + 300, low = surface.terrain.heights.reduce((m, v) => (v < m ? v : m), Infinity) - 12, baseY = surface.terrain.heights.reduce((p, q) => p + q, 0) / surface.terrain.heights.length;
+    skyline=ridgePanorama(scene,preset,baseY,R);
+    if(!skyline){
     const raw = k => tan[((k % n) + n) % n], smooth = k => raw(k) * 0.7 + (raw(k + 1) + raw(k - 1)) * 0.15;
     const hz = new THREE.Color(mood.skyHorizon), far = new THREE.Color('#5b7189').lerp(hz, 0.22).multiplyScalar(Math.min(1, 0.25 + (hz.r + hz.g + hz.b) / 2.6)), pos = [], col = [], index = [];
     // Three rows: the crest in the blue of distance, the flanks paling quickly, and the foot lost in the haze of the plain (one even tone from
@@ -232,12 +361,14 @@ export function buildWorld(scene, preset, options = {}) {
       if (k < n * 2) { const b = k * 3; index.push(b, b + 1, b + 3, b + 1, b + 4, b + 3, b + 1, b + 2, b + 4, b + 2, b + 5, b + 4); } }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(index);
     skyline = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide }));
+    }
+    atSkyDepth(skyline.material);
     skyline.name = 'Skyline'; skyline.renderOrder = -6; skyline.frustumCulled = false; environment.add(skyline);
   }
   const hemi = new THREE.HemisphereLight(mood.ambientSky, mood.ambientGround, mood.ambientIntensity);
   const sun = new THREE.DirectionalLight(mood.sunColor, mood.sunIntensity);
   const direction = new THREE.Vector3(...mood.sunDirection).normalize();
-  sun.castShadow = true;
+  sun.castShadow = mood.sunIntensity > 0;
   sun.shadow.mapSize.set(options.shadowSize || 4096, options.shadowSize || 4096);
   const range = options.shadowRange || 130;
   let shadowReach = range; const shadowAt = new THREE.Vector3(), lightRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), direction).normalize(), lightUp = new THREE.Vector3().crossVectors(direction, lightRight).normalize();
@@ -245,6 +376,7 @@ export function buildWorld(scene, preset, options = {}) {
   sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.06;
   environment.add(sky, hemi, sun, sun.target);
   const access=preset.architecturalDetail && !mood.night ? skyAccess(site,surface,direction) : null;
+  if(access && !mood.sunIntensity)access.strength.value=0;
   if(access)attachSkyAccess(city,access);
   const panes=buildings.glazing?.uniforms;
   if(access&&panes){
@@ -255,6 +387,7 @@ export function buildWorld(scene, preset, options = {}) {
 
   // at night, light the windows and signs and let street lamps glow
   const dusk = !mood.night && (preset.conditions?.time === 'evening' || Boolean(mood.precipitation));   // at dusk and in rain or snow, lights come on more modestly
+  const schedule={value:windowSchedule(preset.conditions?.hour)};
   let lightField=null;
   if (mood.night || dusk) {
     const k = mood.night ? 1 : preset.architecturalDetail ? .76 : .5;
@@ -263,8 +396,23 @@ export function buildWorld(scene, preset, options = {}) {
         m.emissiveIntensity=(m.name==='alcove' ? .72 : .51)*(mood.night?.86:1.04);
         continue;
       }
+      // Backlit fabric transmits more of the shop light below the valance.
+      if (preset.architecturalDetail && m?.name?.startsWith('no|')) {
+        m.customProgramCacheKey = () => 'noren-transmission-1';
+        m.onBeforeCompile = shader => {
+          shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+            float transmission = .12 + .88 * smoothstep(.04, .87, vMapUv.y);
+            outgoingLight += diffuseColor.rgb * vec3(.38, .27, .16) * transmission;
+            #include <opaque_fragment>`);
+        };
+        continue;
+      }
       if (o.name === 'Lanterns') { m.emissive.set('#ff8a4a'); m.emissiveIntensity = 0.9 * k; continue; }
       if (m?.name?.startsWith('l|')) { m.emissive.set('#ffc98a'); m.emissiveIntensity = 0.85 * k; continue; }
+      if (preset.architecturalDetail && m?.map && m.name && occupiedRooms(m,schedule)) {
+        m.emissiveIntensity=1.25*k;
+        continue;
+      }
       if (m?.name?.startsWith('mg|') && m.userData.lights) { m.emissiveMap = m.userData.lights; m.emissive.set('#ffe9c8'); m.emissiveIntensity = 1.15 * k; m.needsUpdate = true; continue; }   // mirror glass: by day it shows the sky; after dark, the rooms that are lit
       if (m?.name?.startsWith('nl|')) { const [, lit, power] = m.name.split('|'); m.emissive.set(lit); m.emissiveIntensity = (Number(power) || 1) * k; continue; }   // lamps and floodlit steel: their own colour, at their own strength   // paper screens with the lamp lit behind them
       if (!m?.map || m.emissiveMap) continue;
@@ -275,7 +423,7 @@ export function buildWorld(scene, preset, options = {}) {
       else if (m.name?.startsWith('s|') || o.name === 'Vending machines') { m.emissive.set('#ffffff'); m.emissiveMap = m.map; m.emissiveIntensity = 0.75 * k; }
     } });
     const heads=props.userData.lampHeads || [];
-    if(preset.architecturalDetail) lightField=streetLight(ground,buildings.lots,heads,scene.size,mood.night,surface);
+    if(preset.architecturalDetail) lightField=streetLight(ground,buildings.lots,heads,scene.size,mood.night,surface,buildings.sillLights);
     if(lightField)attachStreetBounce(city,lightField,surface);
     const glows = mood.night || lightField ? buildGlows(heads,!!lightField) : null;
     if (glows) environment.add(glows);
@@ -284,15 +432,17 @@ export function buildWorld(scene, preset, options = {}) {
   }
   const nearLife = options.life === false ? null : buildNearGrass(surface, preset, { scene });
   const birds = options.life === false || mood.night || mood.precipitation ? null : buildBirds(scene.size);
+  const smoke=options.life===false||!preset.architecturalDetail?null:incense(surface,lifeTime,mood);
+  if(smoke)environment.add(smoke);
   if (nearLife) environment.add(nearLife);
   if (birds) environment.add(birds);
   const air = options.life === false ? null : buildAir(preset,surface.treeList);
   if (air) environment.add(air);
-  const mist = options.life === false ? null : buildMist(surface, preset);
+  let mist = options.life === false ? null : buildMist(surface, preset);
   if (mist) environment.add(mist);
-  const rainbow = mood.rainbow && direction.y > 0.12 && direction.y < 0.7 ? buildRainbow(direction) : null;   // the rainbow hides below the horizon when the sun is too high
+  let rainbow = mood.rainbow && direction.y > 0.12 && direction.y < 0.7 ? buildRainbow(direction) : null;   // the rainbow hides below the horizon when the sun is too high
   if (rainbow) environment.add(rainbow);
-  const skyShow = options.life === false ? null : buildSkyShow(preset, direction);
+  let skyShow = options.life === false ? null : buildSkyShow(preset, direction);
   if (skyShow) environment.add(skyShow);
   const precipitation = buildPrecipitation(mood.precipitation);
   if (precipitation) environment.add(precipitation);
@@ -301,25 +451,31 @@ export function buildWorld(scene, preset, options = {}) {
   // Small details are only drawn near the viewer (see FineBatch in mesh.js)
   let detailReach = 1;                                                           // 'run lighter' draws small details over a shorter distance
   const culled = []; city.traverse(o => { if (o.userData.cull) culled.push(o); });
-  const cull = at => { if (!at) return; for (const o of culled) { const c = o.userData.cull, dx = c.x - at.x, dz = c.z - at.z; const r = c.range * detailReach; o.visible = dx * dx + dz * dz < r * r; } };
+  const cull = detailRange(culled);
+  const foreground=new THREE.Vector3();
   const update = (dt, focus, eye) => {
+    const near=preset.architecturalDetail ? groundFocus(surface,eye,focus,foreground) : focus;
     if(panes)panes.uSurveyWeight.value=access?.enabled&&detailReach===1 ? access.strength.value*(dusk?.35:1) : 0;
     paintEdge?.(focus);
-    cull(eye || focus);
+    cull(eye || focus,detailReach);
+    if(eye)treeDetail.update(eye,detailReach);
     lifeTime.value += dt;
+    smoke?.userData.update(eye||focus);
     railway.userData.update?.(dt);
+    rides.update?.(dt);
     props.userData.update?.(dt);                                               // traffic signals
     // The original high-resolution textures stop at the square. Keep them
     // ready for the return trip instead of repainting empty land beyond it.
-    if(walkSurface&&focus&&Math.max(Math.abs(focus.x),Math.abs(focus.z))>surface.half){
+    if(walkSurface&&near&&Math.max(Math.abs(near.x),Math.abs(near.z))>surface.half){
       const clamp=v=>Math.min(surface.half,Math.max(-surface.half,v));
-      ground.userData.update?.({x:clamp(focus.x),z:clamp(focus.z)},dt);
-    }else ground.userData.update?.(focus,dt);
+      ground.userData.update?.({x:clamp(near.x),z:clamp(near.z)},dt);
+    }else ground.userData.update?.(near,dt);
+    if(skyline?.userData.ridgePanorama&&eye)skyline.position.set(eye.x,0,eye.z);
     if (skyline && eye) { const up = eye.y - surface.heightAt(eye.x, eye.z), k = 1 - Math.min(1, Math.max(0, (up - 40) / 120)); skyline.material.opacity = k * k * (3 - 2 * k); skyline.visible = k > 0.01; }
     if (backdrop && !backdropOn) backdrop.visible = false;
     else if (backdrop && eye) { const up = eye.y - surface.heightAt(eye.x, eye.z), k = 1 - Math.min(1, Math.max(0, (up - 22) / 70)); backdrop.material.opacity = k * k * (3 - 2 * k); backdrop.visible = k > 0.01; }
     precipitation?.userData.update(dt, eye || focus || sky.position);
-    nearLife?.userData.update(focus); birds?.userData.update(focus); air?.userData.update(dt, eye || focus || sky.position, surface); mist?.userData.update(dt); rainbow?.userData.update(eye || focus || sky.position); skyShow?.userData.update(eye || focus || sky.position);
+    nearLife?.userData.update(near,eye); birds?.userData.update(focus); air?.userData.update(dt, eye || focus || sky.position, surface); mist?.userData.update(dt); rainbow?.userData.update(eye || focus || sky.position); skyShow?.userData.update(eye || focus || sky.position);
     if (flow) { const ripple = water.userData.ripple; ripple.offset.x -= dt * 0.021; ripple.offset.y += dt * 0.047; water.userData.update?.(dt); }   // the water pattern is carried along the flow (ground.js); only the ripples move separately
     if (focus) {
       // Where the sun's shadows are drawn. They cover a square that reaches further the further away you look from (so a view from the air has shadows
@@ -329,9 +485,11 @@ export function buildWorld(scene, preset, options = {}) {
       // the fine shadow of the kerb. Keep the camera-dependent expansion
       // for flight, and the full extent for captures and locked quality.
       const nearReach=detailReach<1 && preset.architecturalDetail ? Math.min(range,90) : range;
-      const far = eye ? Math.hypot(eye.x - focus.x, eye.y - focus.y, eye.z - focus.z) : 0, reach = Math.min(options.shadowMax || 360, Math.max(nearReach, 70 + far * 1.25));
+      const far = eye ? Math.hypot(eye.x - focus.x, eye.y - focus.y, eye.z - focus.z) : 0;
+      const projection=near===focus?far:Math.hypot(eye.x-near.x,eye.y-near.y,eye.z-near.z);
+      const reach = Math.min(options.shadowMax || 360, Math.max(nearReach, 70 + projection * 1.25));
       if (Math.abs(reach - shadowReach) > shadowReach * 0.06) { shadowReach = reach; Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach }); sun.shadow.camera.updateProjectionMatrix(); }
-      shadowAt.copy(focus);
+      shadowAt.copy(near);
       if (eye) { const vx = focus.x - eye.x, vz = focus.z - eye.z, l = Math.hypot(vx, vz); if (l > 0.5) { shadowAt.x += vx / l * shadowReach * 0.32; shadowAt.z += vz / l * shadowReach * 0.32; } }
       const step = 2 * shadowReach / sun.shadow.mapSize.x, u = shadowAt.dot(lightRight), v = shadowAt.dot(lightUp);
       shadowAt.addScaledVector(lightRight, Math.round(u / step) * step - u).addScaledVector(lightUp, Math.round(v / step) * step - v);
@@ -353,18 +511,62 @@ export function buildWorld(scene, preset, options = {}) {
   // footprints despite a dense skyline. Account for occupied floors too.
   const urbanMass=scene.buildings.reduce((sum,b)=>sum+Math.min(6,Math.max(1,(b.height||6)/7)),0);
   const urban = THREE.MathUtils.smoothstep(urbanMass*1e6/(scene.size*scene.size), 260, 1580);
-  const skyTint = { top: mood.skyTop, horizon: mood.skyHorizon, ground: mood.fog, cloud: mood.cloudColor, cover: c.weather === 'cloudy' ? 0.8 : c.weather === 'after' ? 0.53 : 0.49, high: c.weather === 'cloudy' || c.weather === 'after' ? undefined : 0.24, sunPower: c.time === 'morning' || c.time === 'evening' ? 0.9 : undefined };
-  // Move the time of day only (sun direction, light colour, fog). Window lights and the sky are rebuilt on a rebuild
-  const previewTime = hour => {
-    const T = timeAt(hour, preset.baseMood || mood), k = preset.conditions || {};
+  const palette=(mood,c)=>({ solar:c.solar,moon:c.moon, top: mood.skyTop, horizon: mood.skyHorizon, ground: mood.fog, cloud: mood.cloudColor, cover: c.weather === 'cloudy' ? 0.8 : c.weather === 'after' ? 0.53 : 0.49, high: c.weather === 'cloudy' || c.weather === 'after' ? undefined : 0.24, sunPower: c.time === 'morning' || c.time === 'evening' ? 0.9 : undefined });
+  const skyTint=palette(mood,c);
+  const previewTime = (hour,next) => {
+    clockFaces?.(hour);
+    windowSchedule(hour,schedule.value);
+    const T=next?.mood || lightingAt(hour,preset.baseMood || mood,preset.solarSettings);
+    const k=next ? {} : preset.conditions || {};
+    buildings.shopDusk.value=shopLightAt(T);
     if (railway) railway.userData.hour = hour;                                   // the railway keeps its own hours (no trains in the small hours)
+    if(next)Object.assign(skyTint,palette(T,next.conditions));
+    else {skyTint.solar=T.solar;skyTint.moon=T.moon;}
     direction.set(...T.sunDirection).normalize(); lightRight.crossVectors(new THREE.Vector3(0, 1, 0), direction).normalize(); lightUp.crossVectors(direction, lightRight).normalize();
-    if(access)access.strength.value=T.night?0:THREE.MathUtils.smoothstep(access.sun.dot(direction),.89,1);
+    if(access)access.strength.value=T.night || !T.sunIntensity?0:THREE.MathUtils.smoothstep(access.sun.dot(direction),.89,1);
+    sun.castShadow=T.sunIntensity>0;
     sun.color.set(T.sunColor); sun.intensity = T.sunIntensity * (k.sunFactor ?? 1) * (sun.userData.scale ?? 1);
-    hemi.color.set(T.ambientSky); if (hemi.userData.skyMix) hemi.color.lerp(new THREE.Color(hemi.userData.skyMix[0]), hemi.userData.skyMix[1]); hemi.groundColor.set(hemi.userData.bounce || T.ambientGround); hemi.intensity = T.ambientIntensity * (k.ambientFactor ?? 1) * (hemi.userData.scale ?? 1);
+    hemi.color.set(T.ambientSky);
+    if (hemi.userData.baseSky)hemi.userData.baseSky.copy(hemi.color);
+    if (hemi.userData.skyMix) hemi.color.lerp(new THREE.Color(hemi.userData.skyMix[0]), hemi.userData.skyMix[1]); hemi.groundColor.set(hemi.userData.bounce || T.ambientGround); hemi.intensity = T.ambientIntensity * (k.ambientFactor ?? 1) * (hemi.userData.scale ?? 1);
     fog.color.set(T.fog); backdrop?.material.color.set(T.skyHorizon);
-    return T.exposure;
+    sun.position.copy(shadowAt).addScaledVector(direction,320);
+    return T.exposure??1;
   };
+  function replaceEffect(previous,next) {
+    if(previous) {
+      environment.remove(previous);
+      previous.traverse(o=>{
+        o.geometry?.dispose();
+        for(const m of [o.material].flat())if(m){
+          m.map?.dispose();m.dispose();
+        }
+      });
+    }
+    if(next)environment.add(next);
+    return next;
+  }
+  function relight(next) {
+    if(!sameLightingScene(preset,next))return false;
+    const real=!!skyTint.natural;
+    Object.assign(mood,next.mood);
+    preset.conditions=next.conditions;
+    preset.solarSettings=next.solarSettings;
+    previewTime(next.conditions.hour,next);
+    if(access && mood.sunIntensity>0) {
+      if(access.sun.distanceToSquared(direction)>1e-12)access.relight(direction);
+      access.strength.value=1;
+    }
+    const old=sky.material.map;
+    sky.material.map=skyTexture(mood.skyTop,mood.skyHorizon,mood.clouds,
+      {cloudColor:mood.cloudColor,stars:mood.night&&!mood.precipitation});
+    old.dispose();
+    mist=replaceEffect(mist,options.life===false?null:buildMist(surface,preset));
+    rainbow=replaceEffect(rainbow,mood.rainbow&&direction.y>.12&&direction.y<.7?buildRainbow(direction):null);
+    skyShow=replaceEffect(skyShow,options.life===false?null:buildSkyShow(preset,direction));
+    urbanNight(real);
+    return true;
+  }
   // Run lighter, for slower computers: small details are drawn only close by, and the shadow map is a quarter of the size.
   const setLight = (on, budget = Infinity) => { detailReach = on ? 0.6 : 1; const size = Math.min(options.shadowSize || 4096, on ? 2048 : budget); if (sun.shadow.mapSize.x !== size) { sun.shadow.mapSize.set(size, size); sun.shadow.map?.dispose(); sun.shadow.map = null; } };
   // For programs that use the town from outside (a simulation of people, a game): where the pedestrian crossings are, and what every level crossing
@@ -380,7 +582,7 @@ export function buildWorld(scene, preset, options = {}) {
   const signals = time => props.userData.signalStates?.(time) || [], setSignalClock = t => props.userData.setSignalClock?.(t);
   // setTrainClock(t) / setClock(t): the trains and crossing gates (and with setClock the signals too) as they stand at time t; null gives the
   // clock back to the town. exportSim(): the town as data for a simulation (format hakoniwa-sim-v1, see docs/SIM_EXPORT.md): { json, grid }.
-  const setTrainClock = t => railway?.userData.setClock?.(t), setClock = t => { setTrainClock(t); if (t != null) setSignalClock(t); };
+  const setTrainClock = t => railway?.userData.setClock?.(t), setClock = t => { rides.clock?.(t);setTrainClock(t); if (t != null) setSignalClock(t); };
   // setTrainSchedule(schedule): the trains run to a timetable given from outside (see rails.js, setSchedule); null gives them back their own round.
   const setTrainSchedule = schedule => railway?.userData.setSchedule?.(schedule) || false;
   // interventions: put things down, take things away, close roads, work gates — the picture and the state change together (interventions.js).
@@ -411,13 +613,14 @@ export function buildWorld(scene, preset, options = {}) {
     ground.finishStation();
   }
   if(preset.architecturalDetail)groundContact(ground);
-  const visibility=preset.architecturalDetail?wallVisibility(city,THREE):null;
-  return { walkSurface, visibility, urbanNight, skyAccess:access, lightField, glazing:buildings.glazing, previewTime, setLight, pedestrianCrossings, levelCrossings, solids, signals, setSignalClock, setTrainClock, setTrainSchedule, setClock, exportSim, interventions: changes.api, setOsm(osm) { scene.osm = osm || null; roadGraph = null; }, setBackdrop(on) { backdropOn = on; }, scene, preset, surface, city, environment, water, ground, fog, fogDensity: mood.fogDensity, look, skyTint, sunDirection: direction, sun, hemi, paintedSky: sky, exposure: mood.exposure ?? 1, update, stats };
+  const visibility=preset.architecturalDetail?wallVisibility(city,THREE,environment):null;
+  return { railSoundAt:railway.userData.soundAt, walkSurface, rideReport:rides.report, treeDetail, visibility, urbanNight, skyAccess:access, lightField, glazing:buildings.glazing, previewTime, relight, setLight, pedestrianCrossings, levelCrossings, solids, signals, setSignalClock, setTrainClock, setTrainSchedule, setClock, exportSim, interventions: changes.api, setOsm(osm) { scene.osm = osm || null; roadGraph = null; }, setBackdrop(on) { backdropOn = on; }, scene, preset, surface, city, environment, water, ground, fog, get fogDensity(){return mood.fogDensity;}, look, skyTint, sunDirection: direction, sun, hemi, paintedSky: sky, get exposure(){return mood.exposure??1;}, update, stats };
 }
 
 export function disposeWorld(world) {
   // These belong to the outgoing town but aren't material texture slots.
   // Reflection targets, in contrast, belong to the player and are reused.
+  world.treeDetail?.dispose();
   world.sun?.shadow?.dispose();
   for (const level of world.ground?.userData.levels ?? []) level.texture.dispose();
   world.water?.userData.reflection?.uWetMask.value.dispose();

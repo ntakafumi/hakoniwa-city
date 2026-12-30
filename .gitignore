@@ -7,8 +7,15 @@ examples-local/
 *.mp4
 # the README's demo video is the one recording that is published
 !docs/media/*.mp4
+!docs/media/040/visit.mp4
 
 # Private character assets for local and itch builds
 *.gltf
 *.vrm
 itch-private/
+
+# Generated shared playable distribution; publish the identical ZIP as a GitHub Release asset / itch.io, not in Git history.
+play/
+
+# Generated source engine used internally to build both entrypoints
+dist/.hakoniwa-engine.html

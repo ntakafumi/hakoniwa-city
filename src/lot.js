@@ -17,8 +17,16 @@ export function urbanField(scene) {
     const w = Math.max(1, Math.min(10, Math.abs(area / 2) / 120)); add(cx / ring.length, cz / ring.length, w); if (w > 2) for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) add(x, z, w / 2); }
   for (const r of scene.roads || []) { if (r.kind !== 'street' && r.kind !== 'arterial') continue; for (let k = 1; k < r.points.length; k++) { const [ax, az] = r.points[k - 1], [bx, bz] = r.points[k], L = Math.hypot(bx - ax, bz - az); for (let d = 0; d < L; d += 12) add(ax + (bx - ax) * d / (L || 1), az + (bz - az) * d / (L || 1), r.kind === 'arterial' ? 0.6 : 0.3); } }
   const at = (c, r) => (c >= 0 && c < n && r >= 0 && r < n ? count[r * n + c] : 0);
+  // One padded row on every side includes the nonzero support of
+  // the 3x3 filter. Keep the original summation order and precision.
+  const pitch=n+2, smooth=new Float64Array(pitch*pitch);
+  for(let r=-1;r<=n;r++)for(let c=-1;c<=n;c++){
+    let sum=0;
+    for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)sum+=at(c+i,r+j);
+    smooth[(r+1)*pitch+c+1]=Math.min(1,sum/14);
+  }
+  const k=(c,r)=>c>=-1 && c<=n && r>=-1 && r<=n ? smooth[(r+1)*pitch+c+1] : 0;
   return (scene._urban = (x, z) => { const u = (x + half) / cell + 0.5, v = (z + half) / cell + 0.5, c = Math.floor(u), r = Math.floor(v), a = u - c, b = v - r;
-    const k = (cc, rr) => { let t = 0; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) t += at(cc + i, rr + j); return Math.min(1, t / 14); };
     return (k(c, r) * (1 - a) + k(c + 1, r) * a) * (1 - b) + (k(c, r + 1) * (1 - a) + k(c + 1, r + 1) * a) * b; });
 }
 export function lotBlobs(x0, z0, span, urban) {
@@ -35,8 +43,19 @@ export function lotBlobs(x0, z0, span, urban) {
 // How weedy unmarked ground is at a point: 0 = bare, 1 = thick. (Roughly: the blots are taken as round.)
 export function lotWeedField(x0, z0, span, urban) {                      // prepared once for a patch of ground, then asked point by point
   const blobs = lotBlobs(x0 - 19, z0 - 19, span + 38, urban).filter(b => !b.gravel).map(b => ({ x: b.x, z: b.z, r: b.r * (0.5 + b.squash * 0.5), alpha: b.alpha, soil: b.soil }));
-  return (x, z) => { let green = 0, bare = 0;
-    for (const b of blobs) { const dx = x - b.x, dz = z - b.z; if (dx > b.r || dx < -b.r || dz > b.r || dz < -b.r) continue; const d = Math.hypot(dx, dz) / b.r; if (d >= 1) continue; const w = (d < 0.6 ? 1 : (1 - d) / 0.4) * b.alpha; if (b.soil) bare = Math.max(bare, w); else green = Math.max(green, w); }
+  // Keep exact coverage and falloff, but query only the circles whose
+  // bounds touch this cell. Queries beyond the patch retain the old semantics.
+  const cell=8,n=Math.max(1,Math.ceil(span/cell)),cells=Array.from({length:n*n},()=>[]);
+  for(const b of blobs){
+    const i0=Math.max(0,Math.floor((b.x-b.r-x0)/cell)),i1=Math.min(n-1,Math.floor((b.x+b.r-x0)/cell));
+    const j0=Math.max(0,Math.floor((b.z-b.r-z0)/cell)),j1=Math.min(n-1,Math.floor((b.z+b.r-z0)/cell));
+    for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++)cells[j*n+i].push(b);
+  }
+  return (x, z) => {
+    const i=Math.floor((x-x0)/cell),j=Math.floor((z-z0)/cell);
+    const nearby=i>=0&&j>=0&&i<n&&j<n?cells[j*n+i]:blobs;
+    let green = 0, bare = 0;
+    for (const b of nearby) { const dx = x - b.x, dz = z - b.z; if (dx > b.r || dx < -b.r || dz > b.r || dz < -b.r) continue; const d = Math.hypot(dx, dz) / b.r; if (d >= 1) continue; const w = (d < 0.6 ? 1 : (1 - d) / 0.4) * b.alpha; if (b.soil) bare = Math.max(bare, w); else green = Math.max(green, w); }
     return Math.max(0, green - bare * 1.6); };
 }
 

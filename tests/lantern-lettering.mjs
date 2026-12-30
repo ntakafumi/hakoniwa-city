@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {lanternGlyphs,paintLanternInscription} from '../src/style/lantern-lettering.js';
+const labels=['小舟町','雷門','風雷神門','志ん橋'];
+assert(labels.every(t=>[...t].every(ch=>lanternGlyphs.includes(ch))));
+globalThis.Path2D=class { constructor(data){assert(typeof data==='string'&&data.startsWith('M'));}};
+let filled=0,stroked=0,saves=0,printed=0;const ctx={save(){saves++},restore(){saves--},translate(){},scale(){},stroke(){stroked++},fill(_p,rule){assert.equal(rule,'evenodd');filled++},strokeText(){printed++},fillText(){printed++}};
+for(const t of labels)paintLanternInscription(ctx,t,.25,2048,1024);
+assert(filled>20);assert.equal(filled,stroked);assert.equal(saves,0);assert.equal(printed,0,'named inscriptions cannot fall back to type');
+paintLanternInscription(ctx,'',.75,2048,1024);assert.equal(saves,0);
+console.log('All named lantern inscriptions use authored glyph paths; balanced drawing state and no typeset fallback.');

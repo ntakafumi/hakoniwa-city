@@ -16,11 +16,18 @@ If yours differ, see "Changing the names" at the end.
 In a terminal, in this folder:
 
 ```
-node tools/publish-check.mjs
+npm install --ignore-scripts
+npm test
+npm run check
 ```
 
-It runs the tests, rebuilds the single-file build, and checks that no real map data has slipped into what will be published.
-When it prints "No problems found", you can upload.
+Use Node.js 22. Only the source distribution build requires Terser.
+Opening the built HTML requires no Node installation.
+The Kinkaku tests use synthetic geometry when the private map is absent.
+Run `HAKONIWA_REQUIRE_LOCAL=1 npm test` to require the local map.
+
+The source check does not certify asset permissions, runtime performance or hosting.
+Keep the playable ZIP and the HTML containing the character out of source history.
 
 ## 2. Update an existing repository
 
@@ -35,7 +42,7 @@ Create an empty public repository named `hakoniwa-city` on GitHub (do not add a 
 ```
 git init -b main
 git add .
-git commit -m "HakoniwaCity 0.3.0"
+git commit -m "HakoniwaCity 0.4.0"
 git remote add origin https://github.com/ntakafumi/hakoniwa-city.git
 git push -u origin main
 ```

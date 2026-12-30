@@ -1,11 +1,11 @@
 <p align="center"><img src="docs/logo/hakoniwa-city.svg" alt="HakoniwaCity" width="640"></p>
 
-<h1 align="center">HakoniwaCity 0.3.0</h1>
+<h1 align="center">HakoniwaCity 0.4.0</h1>
 
 <p align="center">
   <b>Type a place name. Get a 3D town you can run through, with your own character.</b><br>
-  Any place on OpenStreetMap becomes a world you walk, run and jump in, right in the browser.<br>
-  One HTML file. No install, no build step, no AI.
+  Explore streets and buildings generated from OpenStreetMap data in your browser. No generative AI service required.<br>
+  <a href="https://takafumina.itch.io/hakoniwacity">Play on itch.io</a> · <a href="https://github.com/ntakafumi/hakoniwa-city/releases">Download the playable edition</a>
 </p>
 
 <p align="center"><b>English</b> | <a href="README.ja.md">日本語</a></p>
@@ -18,29 +18,51 @@
   <a href="https://colab.research.google.com/github/ntakafumi/hakoniwa-city/blob/main/colab/HakoniwaCity_Colab.ipynb"><img alt="Open In Colab" src="https://colab.research.google.com/assets/colab-badge.svg"></a>
 </p>
 
-<p align="center"><img src="docs/media/journey-030.webp" width="720" alt="The camera rises over Koenji, follows a passing train at Kamakurakokomae and glides down to Takanyan on the beach. After Tokyo Tower, it returns to the alley."></p>
+<p align="center"><a href="docs/media/040/visit.mp4?raw=true"><img src="docs/media/040/visit.webp" width="100%" alt="Explore real places with your own character."></a></p>
 
-[From the alleys of Koenji to the Kamakura shoreline with Takanyan (47 s, MP4)](docs/media/journey-030.mp4)
+<p align="center"><a href="docs/media/040/visit.mp4?raw=true"><b>Watch the 0.4.0 tour (31 seconds, silent MP4)</b></a> · <a href="https://takafumina.itch.io/hakoniwacity">Play in your browser</a></p>
 
-Captured in the 0.3.0 browser app with keyboard controls, scripted camera moves, timed trains and fixed time steps.
-Trains and building details are approximations. Playback does not measure live performance.
-The GitHub build does not include the Takanyan model.
+## Walk through Koenji after rain
 
-| [![Seaside train in Kamakura](docs/media/journey-train.jpg)](docs/media/journey-train.jpg) | [![Beach at dusk](docs/media/journey-sea.jpg)](docs/media/journey-sea.jpg) |
-|---|---|
-| [![Koenji by day](docs/media/koenji-030-run.jpg)](docs/media/koenji-030-run.jpg) | [![Snow on a side street](docs/media/journey-snow.jpg)](docs/media/journey-snow.jpg) |
-| [![Rain in Koenji](docs/media/journey-rain.jpg)](docs/media/journey-rain.jpg) | [![Tokyo Tower at night](docs/media/journey-tower.jpg)](docs/media/journey-tower.jpg) |
+Choose English, Koenji, then Takanyan or your own GLB.
+Walk with WASD, hold Shift to run and press Space to jump.
 
-OpenFreeMap © OpenMapTiles · [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)  
-Processed GSI Japan DEM10B and DEM5A elevation tiles.
-Koenji uses adapted PLATEAU (Suginami and Nakano, 2025), PLATEAU-Ortho (GSI Japan, 2023) and Tokyo Metropolitan Government point cloud data ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) · [Data sources (Japanese)](docs/REGIONAL.ja.md)  
-Takanyan © Takafumi Nakanishi
+Stop at a storefront and [check the source of a nearby building’s height](docs/SPATIAL-STUDY.md).
+You can distinguish mapped heights from estimates made by HakoniwaCity.
 
-## New in 0.3.0
+<table>
+  <tr>
+    <td width="50%"><a href="docs/media/040/lane.webp"><img src="docs/media/040/lane.webp" width="100%" alt="Walk past the shops in Koenji"></a><br><sub>Walk past the shops in Koenji</sub></td>
+    <td width="50%"><a href="docs/media/040/train.webp"><img src="docs/media/040/train.webp" width="100%" alt="Watch a train pass by the sea at Kamakurakōkō-mae"></a><br><sub>Watch a train pass by the sea at Kamakurakōkō-mae</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="docs/media/040/gate.webp"><img src="docs/media/040/gate.webp" width="100%" alt="Look up at Hōzōmon at Sensō-ji"></a><br><sub>Look up at Hōzōmon at Sensō-ji</sub></td>
+    <td width="50%"><a href="docs/media/040/kyoto.webp"><img src="docs/media/040/kyoto.webp" width="100%" alt="See the roofs of Kiyomizu-dera on the hillside"></a><br><sub>See the roofs of Kiyomizu-dera on the hillside</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="docs/media/040/descent.webp"><img src="docs/media/040/descent.webp" width="100%" alt="Descend to the walkways of Itsukushima Shrine"></a><br><sub>Descend to the walkways of Itsukushima Shrine</sub></td>
+    <td width="50%"><a href="docs/media/040/rise.webp"><img src="docs/media/040/rise.webp" width="100%" alt="Rise above the rooftops of Koenji"></a><br><sub>Rise above the rooftops of Koenji</sub></td>
+  </tr>
+</table>
 
-Open the downloaded `dist/hakoniwa.html` in a browser and select **Sample (fictional town)** to try the controls with the stick figure.
-Load your own animated GLB, walk with WASD, hold Shift to run and press Space to jump.
-The app uses no generative AI. Loading Three.js, searching for places and fetching maps require an internet connection.
+Captured in the 0.4.0 browser build with scripted cameras, a timed train and fixed time steps.
+Buildings and trains are approximations. The footage does not represent actual train schedules or live frame rates.
+Dense scenes can run below 30 fps in the Realistic finish.
+
+<sub>Takanyan © Takafumi Nakanishi · Taka motion adapted for Takanyan (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>)<br>
+OpenFreeMap © OpenMapTiles · <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · Processed <a href="https://maps.gsi.go.jp/development/ichiran.html">GSI Japan elevation tiles</a><br>
+Adapted PLATEAU 2025 (Suginami, Nakano, Taito, Kyoto), PLATEAU-Ortho 2023, Tokyo Metropolitan Government point clouds and street trees (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>) · <a href="docs/media/040/SOURCES.txt">Sources</a></sub>
+
+## Starting HakoniwaCity 0.4.0
+
+- [Play on itch.io](https://takafumina.itch.io/hakoniwacity) in your browser.
+- From [GitHub Releases](https://github.com/ntakafumi/hakoniwa-city/releases), open `HakoniwaCity-0.4.0.html` (about 106 MB) in Chrome for Takanyan and bundled maps. Some libraries and place searches require an internet connection.
+- `HakoniwaCity-0.4.0.zip` is the web package used on itch.io. Local use of this ZIP requires an HTTP server.
+- The source file `dist/hakoniwa.html` includes the engine without the Takanyan model. Use the standard figure or import your own GLB.
+
+Takanyan © Takafumi Nakanishi may be used for play, testing and research. Do not redistribute the character assets or any ZIP or standalone HTML containing them. Share the [official link](https://takafumina.itch.io/hakoniwacity). You may share official promotional images and videos unchanged and post your own gameplay images and videos with credit. See the [Takanyan terms](TAKANYAN-LICENSE.md).
+
+## How streets take shape
 
 For walking, try the Realistic finish with high quality lock off.
 Road exposure influences window layout. Shop lighting, interiors and planting are inferred and may differ from the actual location.
@@ -65,26 +87,6 @@ You can also use Open JSON after generating a town to load local OSM map JSON or
 The statistics show how many buildings use these attributes. Scene JSON records the way ID in `osmWay` and applied attributes in `mappedFields`.
 Lock high quality doubles both CSS dimensions of the drawing buffer and disables automatic quality reductions, increasing GPU load.
 
-<details><summary>Earlier street views (0.2.0)</summary>
-
-<table>
-  <tr>
-    <td width="33%"><img src="docs/media/shot-street.jpg" alt="A corner of a shopping street by day: a liquor shop and a tea shop with latticed fronts, balconies above, a vending machine, guard rails and a tree"><br><sub>A shopping street from where a resident stands</sub></td>
-    <td width="33%"><img src="docs/media/shot-shopfront.jpg" alt="A sweet shop with a striped awning; through its sliding doors shelves and a counter can be seen"><br><sub>Behind the doors there is a room: shelves, a counter, goods</sub></td>
-    <td width="33%"><img src="docs/media/shot-dusk-shop.jpg" alt="A soba shop at dusk with its lights on behind the lattice"><br><sub>At dusk the rooms light up</sub></td>
-  </tr>
-</table>
-
-</details>
-
-<details><summary>Earlier footage from Kamakurakōkō-mae (0.1.0)</summary>
-
-<p align="center"><img src="docs/media/hero.webp" width="100%" alt="At dusk a cat-eared character runs along a beach; the camera draws back and up, without a cut, until the whole coast, the railway and the town are in view and the sea runs to the horizon"></p>
-
-<p align="center"><sub>One shot, no cut: from a character running on the beach to the whole coast. Kamakurakōkō-mae on the Enoden line, Japan, built from OpenStreetMap data served by OpenFreeMap (OpenFreeMap © OpenMapTiles, data from OpenStreetMap, © OpenStreetMap contributors; elevation simplified by hand, street trees set to 0). The camera path is scripted for the film; the character moves by the same W / Shift / Space input you use. <a href="docs/media/hakoniwa-demo.mp4">Full video, 54 s (MP4)</a></sub></p>
-
-</details>
-
 ## Not a video. A place you can play in.
 
 Plenty of tools turn a map into something nice to look at. HakoniwaCity turns it into somewhere **your character can go**. *Hakoniwa* (箱庭) is Japanese for a miniature garden in a box.
@@ -96,67 +98,38 @@ Plenty of tools turn a map into something nice to look at. HakoniwaCity turns it
 - **Your light.** Change the time, season and weather, switch between finishes including Real and Anime, and take photos.
 - **Yours to change.** The town is a JSON blueprint you can edit, the look is a preset file, the code is a small library, and an AI kit hands everything to a coding agent when you want more.
 
-## Ten views from 0.3.0
+## Six places in 0.4.0
 
 <table>
   <tr>
-    <td><img src="docs/media/shot-kamakura-crossing.jpg" alt="A train passes the seaside crossing at Kamakurakōkō-mae"><br><sub>A train passes the seaside crossing at Kamakurakōkō-mae</sub></td>
-    <td><img src="docs/media/shot-kamakura-shore.jpg" alt="Takanyan on the beach at sunset"><br><sub>Takanyan on the beach at sunset</sub></td>
+    <td width="50%"><a href="docs/media/040/runner.jpg"><img src="docs/media/040/runner.jpg" width="100%" alt="Takanyan running under the trees in Ueno"></a><br><sub>Takanyan running under the trees in Ueno</sub></td>
+    <td width="50%"><a href="docs/media/040/rain.jpg"><img src="docs/media/040/rain.jpg" width="100%" alt="Koenji after rain"></a><br><sub>Koenji after rain</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/shot-onomichi.jpg" alt="Paths above the railway on the slopes of Mount Senkoji in Onomichi"><br><sub>Paths above the railway on the slopes of Mount Senkoji in Onomichi</sub></td>
-    <td><img src="docs/media/shot-overview.jpg" alt="The river and bridges in the sample town"><br><sub>The river and bridges in the sample town</sub></td>
+    <td width="50%"><a href="docs/media/040/gate.jpg"><img src="docs/media/040/gate.jpg" width="100%" alt="Hōzōmon in Asakusa"></a><br><sub>Hōzōmon in Asakusa</sub></td>
+    <td width="50%"><a href="docs/media/040/blossom.jpg"><img src="docs/media/040/blossom.jpg" width="100%" alt="The plaza and cherry blossoms"></a><br><sub>The plaza and cherry blossoms</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/shot-run.jpg" alt="Takanyan running across a crosswalk"><br><sub>Takanyan running across a crosswalk</sub></td>
-    <td><img src="docs/media/shot-anime.jpg" alt="The sample town with the anime finish"><br><sub>The sample town with the anime finish</sub></td>
+    <td width="50%"><a href="docs/media/040/temple.jpg"><img src="docs/media/040/temple.jpg" width="100%" alt="The stage and roof of Kiyomizu-dera"></a><br><sub>The stage and roof of Kiyomizu-dera</sub></td>
+    <td width="50%"><a href="docs/media/040/island.jpg"><img src="docs/media/040/island.jpg" width="100%" alt="Itsukushima Shrine from above"></a><br><sub>Itsukushima Shrine from above</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/shot-tokyo-tower.jpg" alt="Tokyo Tower against the evening sky"><br><sub>Tokyo Tower against the evening sky</sub></td>
-    <td><img src="docs/media/shot-himeji.jpg" alt="The keep and stone walls of Himeji Castle"><br><sub>The keep and stone walls of Himeji Castle</sub></td>
+    <td width="50%"><a href="docs/media/040/sea.jpg"><img src="docs/media/040/sea.jpg" width="100%" alt="The sea beyond the crossing"></a><br><sub>The sea beyond the crossing</sub></td>
+    <td width="50%"><a href="docs/media/040/crossing.jpg"><img src="docs/media/040/crossing.jpg" width="100%" alt="Waiting for the train to pass"></a><br><sub>Waiting for the train to pass</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/shot-evening.jpg" alt="Takanyan by a crossing at dusk"><br><sub>Takanyan by a crossing at dusk</sub></td>
-    <td><img src="docs/media/shot-night.jpg" alt="Streetlights and glowing windows in the sample town at night"><br><sub>Streetlights and glowing windows in the sample town at night</sub></td>
+    <td width="50%"><a href="docs/media/040/shops.jpg"><img src="docs/media/040/shops.jpg" width="100%" alt="Shop lights reflected on the street"></a><br><sub>Shop lights reflected on the street</sub></td>
+    <td width="50%"><a href="docs/media/040/skyline.jpg"><img src="docs/media/040/skyline.jpg" width="100%" alt="Koenji at dusk from above"></a><br><sub>Koenji at dusk from above</sub></td>
   </tr>
 </table>
-
-The scenes of Kamakurakōkō-mae, Onomichi, Tokyo Tower and Himeji Castle use OpenFreeMap © OpenMapTiles, [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and processed [GSI Japan elevation tiles](https://maps.gsi.go.jp/development/ichiran.html). The other gallery scenes use the bundled fictional town.
-
-- The map provides building footprints, roads, railways and water. Extra data can supply terrain and building heights where available.
-- Roofs, windows, doors, shop signs, street trees and poles are filled in by preset rules so the town *looks* plausible. It is not a survey of the real place.
-- The town uses no image or model files. Everything except the character you bring is drawn by code.
-
-## From one runner to the whole town
-
-Close up, it is a hand-built 3D street you run through. Pull back, and the same town lies under you like footage from a drone. HakoniwaCity is both at once, so the camera can travel from one to the other **without a cut**: these are single shots, not edits.
-
-These six animated WebP clips were captured in the browser with version 0.3.0.
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/media/loop-crossing.webp" alt="Wait for a train by the sea at Kamakurakōkō-mae"><br><sub>Wait for a train by the sea at Kamakurakōkō-mae</sub></td>
-    <td width="50%"><img src="docs/media/loop-himeji.webp" alt="From the path to the keep of Himeji Castle"><br><sub>From the path to the keep of Himeji Castle</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/media/loop-tokyo-tower.webp" alt="Run towards Tokyo Tower and pull back to see the whole tower"><br><sub>Run towards Tokyo Tower and pull back to see the whole tower</sub></td>
-    <td><img src="docs/media/loop-descent.webp" alt="Descend from the sky to street level"><br><sub>Descend from the sky to street level</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/media/loop-run.webp" alt="Run and jump with Takanyan"><br><sub>Run and jump with Takanyan</sub></td>
-    <td><img src="docs/media/loop-night.webp" alt="Rise above the lights of the town at night"><br><sub>Rise above the lights of the town at night</sub></td>
-  </tr>
-</table>
-
-Each animation is a continuous shot captured at 20 fps. Camera moves and train timing are scripted. Takanyan moves using the same keyboard controls as in the game.
 
 ## Bring your own hero — from a single picture
 
 <table>
   <tr>
-    <td width="52%"><img src="docs/media/loop-run.webp" alt="Takanyan, a cat-eared character in glasses and a black jacket, runs up the middle of a street towards the camera and jumps"></td>
+    <td width="52%"><img src="docs/media/040/jump.webp" alt="Takanyan, a cat-eared character in glasses and a black jacket, runs and jumps in Ueno"></td>
     <td>
-      The character in every picture here is <b>Takanyan</b>. She began as <b>one 2D drawing</b>.<br><br>
+      The character in every picture here is <b>Takanyan</b>. Draw your own character and take it for a walk.<br><br>
       <a href="https://takafumina.itch.io/image2playable"><b>Image2Playable on itch.io</b></a> turns a front view or four-view sheet into an animated GLB in your browser. A <a href="https://github.com/ntakafumi/ImageToPlayable">Colab edition</a> is also available.<br><br>
       HakoniwaCity is where that character gets a world to run in.
     </td>
@@ -169,22 +142,18 @@ Each animation is a continuous shot captured at 20 fps. Camera moves and train t
 
 You can also use GLBs made with other tools. HakoniwaCity recognises names such as `Rig|Walking` and `歩行`. For clips named `Action.001` and the like, open **Assign character animations** and choose a clip for idle, walk, run and jump. Loading a file resets the assignments. A model without animation clips can still move and jump in its original pose.
 
-Takanyan's own model file is not part of this repository. Read Image2Playable's licence notes before you publish a character made with it.
+Takanyan is included in the 0.4.0 shared playable distribution under the [separate character terms](TAKANYAN-LICENSE.md), not MIT. Read Image2Playable's licence notes before you publish a character made with it.
 
 If HakoniwaCity is useful to you, a star helps other people find it.
 
-## Start in one minute — nothing to install
+## Search for a place
 
-<img src="docs/media/ui-en.jpg" alt="The page: a panel on the left with the place box, the look settings and the play buttons, and the town filling the rest" width="100%">
+<img src="docs/media/040/settings-en.jpg" alt="Place search panel in Ueno" width="100%">
 
-1. **Get the file.** On GitHub press **Code → Download ZIP** and unpack it. (Or `git clone --branch main --single-branch https://github.com/ntakafumi/hakoniwa-city.git`.)
-2. **Open it.** Double-click `dist/hakoniwa.html`. It opens in your browser; Chrome on a desktop or laptop is the tested one. Nothing is installed and nothing is uploaded.
-3. **See a town first.** Press **Sample (fictional town)**. In a few seconds you are standing in a street.
-4. **Move.** Click the picture once, then use the arrow keys or W A S D, hold **Shift** to run, **Space** to jump. Drag to look round, wheel to zoom.
-5. **Build a real place.** In the box under *1. Place* type a name — a station, a temple, a street — press **Search**, pick the match, then press **Build the town**. This needs an internet connection; the first build of a place takes up to a minute while the map arrives.
-6. **Make it yours.** Drag the **Time** slider to dusk. Change the weather and the season. Press **Character GLB** to play as your own character. Press **P** for a photograph.
-
-If nothing appears or it is slow, see [If it runs slowly](#if-it-runs-slowly). If a place has no data, the page says so and carries on with what it has.
+1. Start in a town and open the settings panel.
+2. Under **Place**, search for a station or town, choose a result and build the town.
+3. Close the panel, click the street and move with WASD.
+4. Change the time and weather to compare the same street under different conditions.
 
 ## Other ways in
 
@@ -228,7 +197,7 @@ The page asks the browser for the computer's fast graphics chip, and it measures
 - **A ⚠ after the name** means the browser is drawing without any graphics chip. Turn on *hardware acceleration* in the browser's settings.
 - **Still slow?** Choose a smaller area (300–400 m), turn off reflections on water, and use the *plain* finish.
 
-Since 0.2.0 the streets carry much more (rooms behind shop fronts, balconies, roof tops), so a town is about 1.5 times as heavy as in 0.1.0. What changed is listed in [CHANGELOG.md](CHANGELOG.md).
+See the [changelog](CHANGELOG.md) for details.
 
 ## How a map becomes a town
 
@@ -281,7 +250,7 @@ game.setPolicy('roads');
 
 To use it without downloading, replace `./src/index.js` with `https://cdn.jsdelivr.net/gh/ntakafumi/hakoniwa-city@main/src/index.js` and the preset path with `https://cdn.jsdelivr.net/gh/ntakafumi/hakoniwa-city@main/presets/japan-city.json`.
 
-The only runtime dependency is [three.js](https://threejs.org/) (r170 or later), loaded from a CDN. There is no build step.
+The source engine uses [three.js](https://threejs.org/) (r170 or later). Its single-file form loads from a CDN; the shared playable package bundles the matching r180 library locally.
 
 ## A town a program can read
 
@@ -354,10 +323,10 @@ Source comments are currently written in Japanese.
 ## License and credits
 
 - **This program** is released under the [MIT License](LICENSE). You may use, copy, modify, publish and sell it, including in commercial products, as long as the copyright and license notice stay with it. It comes with no warranty.
-- **Third-party software**: three.js (MIT), loaded at run time and not bundled.
+- **Third-party software**: three.js and fflate (MIT) are bundled in the shared playable ZIP. The single-file development engine loads three.js from a CDN.
 - **Lettering of the signs**: five typefaces under the SIL Open Font License 1.1, cut down and bundled in the program ([THIRD_PARTY_FONTS.md](THIRD_PARTY_FONTS.md)).
 - **Pictures, videos and the lettering** in `docs/media/` and `docs/logo/` are the author's, made with this program. The lettering, and the pictures and videos as views of the town, are released with the program under the MIT License; those of real places are built from the map data credited beside them and keep those credits.
-- **Takanyan is not under the MIT License.** The cat-eared character who appears in the pictures and videos is the author's own character, © Takafumi Nakanishi, all rights reserved. You may share those pictures and videos unchanged to show or write about HakoniwaCity. You may not cut the character out, redraw, trace or remodel her, use her in your own work or products, or use the pictures to train a model of her. Her 3D model is not in this repository.
+- Takanyan © Takafumi Nakanishi may be used for play, testing and research. Do not redistribute the character assets or any ZIP or standalone HTML containing them. Share the [official link](https://takafumina.itch.io/hakoniwacity). You may share official promotional images and videos unchanged and post your own gameplay images and videos with credit. See the [Takanyan terms](TAKANYAN-LICENSE.md).
 - **Names of places and landmarks** (Tokyo Tower, Himeji Castle and so on) say what is drawn. The models are simplified, made from published dimensions; there is no connection with, or endorsement by, their owners or operators.
 - **Map and elevation data** come from OpenStreetMap, OpenFreeMap / OpenMapTiles, GSI Japan and Open-Meteo, each with its own terms. Towns you build from real places carry those terms, not the MIT License.
 

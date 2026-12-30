@@ -1,3 +1,5 @@
+import {entryPaving} from './entry-paving.js';
+import { frontage, stationFront } from './station-front.js';
 // kind 'skyscraper': a named tower, built on the outline the map draws for it and to the height the map (or the entry) gives, with the same walls as
 // the town's other towers (the same pictures of windows, rooms that light up at night, the same weathering), so that it sits among them — and with
 // the shape that makes it that tower and no other: how it narrows or steps as it rises, how it ends at the top.
@@ -24,7 +26,10 @@ registerBuilder('skyscraper', (m, tools) => {
   const { batch, surface, site, replace } = tools, at = placeOf(tools.scene, m.lat, m.lon);
   // which of the map's buildings is the tower: the tallest one near the place given, or (pick: 'nearest') the one nearest it, when the map draws
   // a taller outline close by that is not the tower (a whole block drawn at the tower's height)
+  if (m.frontage && !site.near.length) return false;
   const q = m.pick === 'nearest' && at && site.near.length ? site.near.reduce((a, b) => (Math.hypot(b.x - at[0], b.z - at[1]) < Math.hypot(a.x - at[0], a.z - at[1]) ? b : a)) : site.anchor; if (!q) throw new Error('no tower in the map here');
+  const edges=m.frontage && frontage(q,m.frontage,tools.scene.size/2);
+  if (m.frontage && !edges.length) return false;
   replace(q);
   // the other outlines there are the low buildings round its foot: built to `podium` metres, in the tower's glass
   if (m.podium) for (const o of site.near) { if (o === q) continue; replace(o); let r = o.b.rings[0].slice(); if (r.length > 3 && Math.hypot(r[0][0] - r.at(-1)[0], r[0][1] - r.at(-1)[1]) < 0.01) r.pop(); if (r.length < 3) continue;
@@ -89,6 +94,10 @@ registerBuilder('skyscraper', (m, tools) => {
   if (m.ribs) for (let k = 0; k + 1 < profile.length; k++) { const [f0, s0] = profile[k], [f1, s1] = profile[k + 1]; if (f1 - f0 < 1e-6) continue;
     for (let i = 0; i < n; i += Math.max(1, Math.round(n / (m.ribs === true ? n : m.ribs)))) { const a = corner(i, f0, s0 * 1.006, profile[k][2] || 0), b = corner(i, f1, s1 * 1.006, profile[k][2] || 0), w = 0.55, dx = a[0] - cx, dz = a[2] - cz, l = Math.hypot(dx, dz) || 1, tx = -dz / l * w, tz = dx / l * w;
       batch.quad(pale, [b[0] - tx, b[1], b[2] - tz], [b[0] + tx, b[1], b[2] + tz], [a[0] + tx, a[1], a[2] + tz], [a[0] - tx, a[1], a[2] - tz]); } }
+  if (edges) {
+    stationFront(batch,edges,y0,H,m.frontage);
+    if(tools.detailed)for(const edge of edges)entryPaving(surface,edge,4.2);
+  }
   // the roof, its parapet, and what stands on it
   const sT = profile.at(-1)[1], top = ring.map((_, i) => corner(i, 1, sT, profile.at(-2)[2] || 0)), cy = top.reduce((t, p) => t + p[1], 0) / n, mid = [cx, cy, cz];
   for (let i = 0; i < n; i++) { const a = top[i], b = top[(i + 1) % n], len = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1; batch.tri('r|flat|#7d8388', mid, a, b); batch.tri('r|flat|#7d8388', mid, b, a);

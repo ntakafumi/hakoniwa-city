@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {protectVegetation} from '../tools/vegetation-regression.mjs';
+const a=[[0,0,'broadleaf',7,4],[10,0,'broadleaf',7,4],[10,0,'broadleaf',7,4],[100,0,'shrub',1,.9]];
+assert(protectVegetation(a,[...a].reverse()).pass);
+assert(!protectVegetation(a,a.slice(1)).pass);
+assert(!protectVegetation(a,a.filter((_,i)=>i!==2)).pass,'detect duplicate removal');
+const b=[[0,0,'broadleaf',6,3],...a.slice(1)];
+assert(protectVegetation(a,b,{paths:[[[-2,0],[2,0]]],buffer:1}).pass);
+assert(!protectVegetation(a,b,{paths:[[[10,-1],[10,1]]],buffer:1}).pass);
+assert(!protectVegetation(a,a.map(t=>t[0]===100?[100,0,'shrub',1.1,.9]:t),{boxes:[[-1,-1,11,1]]}).pass);
+assert.throws(()=>protectVegetation(a,b,{boxes:[[2,2,1,1]]}));
+console.log('Vegetation regression: exact protected attributes, order-independent multiset, local road/box envelope and duplicate checks passed.');

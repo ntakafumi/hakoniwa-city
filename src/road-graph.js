@@ -53,12 +53,14 @@ export function buildRoadGraph(roads, size, { rules = ROAD_RULES, overrides = {}
       if (f != null || b != null) { m.f = f ?? (W.oneway && one < 0 ? 0 : 1); m.b = b ?? (W.oneway && one > 0 ? 0 : 1); }
       if (W.maxspeed) m.speed = W.maxspeed; m.name = W.name; m.way = W.id; m.turnLanes = W.turnLanes; m.sidewalk = W.sidewalk; }
     const against = m.oneway === -1, oneway = m.oneway ? true : Boolean(p.r.oneway);
-    let nF = ov.lanesForward ?? m.f ?? (oneway && !rule.shared ? Math.max(1, Math.round(p.r.width / 3.25)) : rule.lanes), nB = ov.lanesBackward ?? m.b ?? (oneway ? 0 : rule.lanes);
+    const typical = p.r.widthSource && p.r.width<10.8 && p.r.kind==='arterial'
+      ? Math.min(rule.lanes,Math.max(1,Math.floor((p.r.laneCount??2)/2))) : rule.lanes;
+    let nF = ov.lanesForward ?? m.f ?? (oneway && !rule.shared ? Math.max(1, Math.round(p.r.width / 3.25)) : typical), nB = ov.lanesBackward ?? m.b ?? (oneway ? 0 : typical);
     if (oneway && m.f == null && ov.lanesForward == null) { if (against) { nB = nF; nF = 0; } else nB = 0; }
     const shared = m.f != null ? Boolean(m.shared) : Boolean(rule.shared);
     const w = shared ? null : Math.min(rule.laneWidth || 3.25, p.r.width / Math.max(1, nF + nB)), speed = (ov.speed ?? m.speed ?? rule.speed) / 3.6;
     const seg = { id, kind: p.r.kind, source: p.source, from: p.a.id, to: p.b.id, center: p.pts, length: p.length, width: p.r.width, oneway, name: m.name ?? null, osmWay: m.way ?? null, turnLanes: m.turnLanes ?? null, lanesForward: nF, lanesBackward: nB, laneWidth: w, shared, speed, sidewalkLeft: p.r.sidewalk || 0, sidewalkRight: p.r.sidewalk || 0, bridge: Boolean(p.r.bridge), tram: Boolean(p.r.tram),
-      src: { lanes: ov.lanesForward != null ? 'user' : m.f != null ? 'osm' : 'rule', speed: ov.speed != null ? 'user' : m.speed != null ? 'osm' : 'rule', oneway: 'osm', sidewalk: 'rule', width: 'rule', name: m.name ? 'osm' : null } };
+      src: { lanes: ov.lanesForward != null ? 'user' : m.f != null ? 'osm' : 'rule', speed: ov.speed != null ? 'user' : m.speed != null ? 'osm' : 'rule', oneway: 'osm', sidewalk: 'rule', width: p.r.widthSource==='map'?'map':'rule', name: m.name ? 'osm' : null } };
     segs.push(seg); p.seg = seg; p.a.arms.push({ seg, end: 'from' }); p.b.arms.push({ seg, end: 'to' }); });
   for (const n of nodes) { { const widest = Math.max(...n.arms.map(a => a.seg.width)); n.reach = widest / 2 + (n.arms.length >= 3 && widest >= 4.5 ? 4.8 : 1.5); }   /* 4.8 m: where the picture has a pedestrian crossing and paints the stop line behind it; ground.js uses the same figure */ n.edge = Math.max(Math.abs(n.x), Math.abs(n.z)) > half - 3; }
   const nodeById = Object.fromEntries(nodes.map(n => [n.id, n]));

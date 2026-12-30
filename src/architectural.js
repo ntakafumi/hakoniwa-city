@@ -49,14 +49,23 @@ export function architecturalBatches(factory, merge=meshes=>meshes) {
   };
   return { get, forLandmark(m){
     const name=finishOf(m);
-    return name ? {batch:get(name),detailed:true} : {};
+    // A very detailed exterior has its own bounding sphere. Adjacent
+    // buildings must not keep it visible or share its local weathering.
+    const group=m.visualDetail?.separate&&m.id?name+'/'+m.id:name;
+    return name ? {batch:get(group),detailed:true} : {};
   }, meshes(){
     const out=[];
-    for (const [profile,batch] of batches) {
+    for (const [group,batch] of batches) {
+      const [profile,landmark]=group.split('/');
       const meshes=merge(batch.meshes(factory()));
       for(const mesh of meshes) {
         finishMaterial(mesh.material,profile);
         mesh.userData.architecture=profile;
+        if(landmark){
+          mesh.userData.landmarkId=landmark;
+          mesh.frustumCulled=true;
+        }
+        if(mesh.name.startsWith('cg|'))mesh.castShadow=false;
       }
       out.push(...meshes);
     }

@@ -1,5 +1,13 @@
+import {fitTracksideRoads} from './rail-clearance.js';
+import { parkContext, parkFootprints } from './park-context.js';
+import { normaliseCenter } from './coordinates.js';
+import {tidalPaths,oceanFords} from './coast.js';
+import {hallUse,japaneseSite} from './precinct-use.js';
+import { countryCode } from './local-details.js';
 import { prepareRegion } from './regional.js';
 import { matchBuildings } from './mapped-buildings.js';
+import { estimateNeighborhoodHeights } from './neighbor-height.js';
+import { observedRoadWidths } from './road-width-evidence.js';
 // Makes a "scene spec v2" from raw map data and a preset.
 // The scene spec is the town's blueprint as JSON. Every decision is written out in it, so a person or an AI can edit it by hand.
 // Depends on neither the DOM nor three.js.
@@ -10,8 +18,21 @@ import { polygonArea, centroid, orientedBox, pointInPolygon, distToPolyline, dis
 
 export const SCENE_FORMAT = 'hakoniwa-scene-v2';
 
+// Relative layer is not an absolute depth: positive-layer tunnels can be
+// roofed elevated passages. Keep them occluded, rather than painting a fake
+// rail on the street or classifying them as underground.
+export function railVisibility(r) {
+  const layer=Number(r.layer)||0, loc=r.location||'';
+  const tunnel=r.brunnel==='tunnel'||[true,'yes','true','building_passage'].includes(r.tunnel);
+  if(loc==='underground')return 'underground';
+  if(tunnel)return layer>0||loc==='overground'||loc==='surface'?'covered':'underground';
+  if(layer<0)return 'lower-unverified';
+  if(r.brunnel==='bridge'||layer>0||loc==='elevated'||loc==='overhead')return 'elevated';
+  if(r.subclass==='subway'&&!['surface','overground','outdoor','ground'].includes(loc))return 'unverified';
+  return 'ground';
+}
 // --- Roads -------------------------------------------------------------------
-function buildRoads(raw, preset) {
+function buildRoads(raw, preset, tidal) {
   const busWays=(raw.osm?.ways||[]).filter(w=>w.busOnly&&!w.layer&&!w.bridge&&w.points?.length>=2);
   // A great bridge that a landmark builds (a suspension bridge, high over the water) takes the roads and railway the map draws along it: left in,
   // they would be laid at the water's level under it.
@@ -19,6 +40,7 @@ function buildRoads(raw, preset) {
   const onSpan = p => spans.some(({ a, b }) => { const L = Math.hypot(b[0] - a[0], b[1] - a[1]); return Math.abs((p[0] - a[0]) * -(b[1] - a[1]) / L + (p[1] - a[1]) * (b[0] - a[0]) / L) < 45; });
   const roads = [];
   for (const r of [...raw.roads, ...(raw.rails || [])]) {
+    if(tidal.has(r))continue; // Preserve the original path in scene.transport, not a permanent bridge.
     if (spans.length && (r.layer || 0) >= 2 && r.brunnel === 'bridge' && r.points.every(onSpan)) continue;            // railways from the map are in raw.rails (the line below drops underground stretches)
     if (r.subclass === 'funicular') continue;                       // an inclined lift or cable car is not a railway line: it was laid as one, with a three-car train on it
     if (r.brunnel === 'tunnel' || r.subclass === 'corridor' || r.subclass === 'platform') continue;
@@ -26,6 +48,8 @@ function buildRoads(raw, preset) {
     if (r.layer < 0) continue;                                      // below the ground without being marked a tunnel: station concourses, underground walkways and car parks (they used to be laid out on the surface: 40 km of "roads" around Tokyo Station)
     const kind = preset.roadClass[r.class + '/' + r.subclass] || preset.roadClass[r.class];
     if (!kind) continue;
+    // Unmarked subway segments lack evidence of being visible above ground.
+    if(kind==='rail'&&!['ground','elevated'].includes(railVisibility(r)))continue;
     if (r.layer > 0 && r.brunnel !== 'bridge' && (kind === 'footpath' || kind === 'steps' || kind === 'promenade')) continue;   // a walkway on an upper level (a deck, a floor inside a building) is not on the ground either
     let style = preset.roads[kind], width = style.width;
     if (kind === 'alley' && (r.service === 'parking_aisle' || r.service === 'driveway')) width = Math.min(width, 2.8);
@@ -41,7 +65,12 @@ function buildRoads(raw, preset) {
       const dot=(u-x)*(c-a)+(v-z)*(d-b);
       if(bay.oneway&&dot)busDirection=Math.sign(dot)*bay.oneway;
     }
-    roads.push({ points: r.points, kind, width, ...(bay?{busOnly:true,busDirection}:{}), sidewalk: style.sidewalk, bridge: r.brunnel === 'bridge', oneway: Boolean(r.oneway), ...(r.subclass === 'tram' ? { tram: true } : {}) });   // a tramway runs in the street: rails set flush in the road, no ballast, no crossing gates
+    const measured=['arterial','street','lane','alley'].includes(kind) &&
+      typeof r.width==='number' && r.width>=1.6 && r.width<=40;
+    if(measured)width=r.width;
+    roads.push({ points: r.points, kind, width, ...(r.brunnel==="bridge" && Number(r.layer)>0?{bridgeLayer:Number(r.layer)}:{}), ...(measured?{widthSource:'map'}:{}),
+      ...(Number.isInteger(r.lanes)&&r.lanes>0&&r.lanes<=10?{laneCount:r.lanes}:{}), ...(r.surface?{surface:r.surface}:{}),
+      ...(r.subclass && kind==='footpath'?{pathClass:r.subclass}:{}), ...(bay?{busOnly:true,busDirection}:{}), sidewalk: style.sidewalk, bridge: r.brunnel === 'bridge'||(kind==='rail'&&railVisibility(r)==='elevated'), ...(kind==='rail'?{railLayer:Number(r.layer)||(railVisibility(r)==='elevated'&&r.brunnel!=='bridge'?1:0),railSubclass:r.subclass||'',railService:r.service||''}:{}), oneway: Boolean(r.oneway), ...(r.subclass === 'tram' ? { tram: true } : {}) });   // a tramway runs in the street: rails set flush in the road, no ballast, no crossing gates
   }
   return roads;
 }
@@ -54,7 +83,7 @@ function arrangeRails(all) {
   for (let again = true; again;) {
     again = false;
     search: for (let i = 0; i < rails.length; i++) for (let j = 0; j < rails.length; j++) {
-      if (i === j || rails[i].bridge !== rails[j].bridge) continue;
+      if (i === j || rails[i].bridge !== rails[j].bridge || rails[i].railLayer!==rails[j].railLayer || rails[i].railService!==rails[j].railService || rails[i].railSubclass!==rails[j].railSubclass || Boolean(rails[i].tram)!==Boolean(rails[j].tram)) continue;
       const a = rails[i].points, b = rails[j].points, end = a[a.length - 1];
       if (Math.hypot(end[0] - b[0][0], end[1] - b[0][1]) > 0.8) continue;
       const u = heading(a[a.length - 2], end), v = heading(b[0], b[1]);
@@ -64,7 +93,7 @@ function arrangeRails(all) {
   }
   const ground = [], viaducts = [];
   for (const r of rails) {
-    if (r.bridge && polylineLength(r.points) >= 80) viaducts.push({ points: r.points, width: r.width });
+    if (r.bridge && (r.railLayer>0 || r.railSubclass==='subway' || polylineLength(r.points) >= 80)) viaducts.push({...r});
     else ground.push(r);
   }
   return { roads: [...rest, ...ground], viaducts };
@@ -151,6 +180,7 @@ function matches(when, f) {
 }
 
 function buildBuildings(raw, preset, roads, zones) {
+  const domestic=japaneseSite(raw);
   const groupOf = {};
   for (const [group, classes] of Object.entries(preset.poiGroups)) for (const c of classes) groupOf[c] = group;
   // put the roads in a coarse grid so only nearby ones are checked
@@ -232,7 +262,7 @@ function buildBuildings(raw, preset, roads, zones) {
   { const halls = buildings.filter(item => item.f.poi.has('worship'));
     // (the rule for buildings whose height the map gives applies only in the precinct of a temple this program knows as a landmark: applied
     // everywhere it turned the houses round every small shrine into red shrine buildings, a third of the sample town)
-    const famous = listLandmarks().filter(m => ['temple-hall', 'pagoda', 'temple-gate'].includes(m.kind)).map(m => placeOf(raw, m.lat, m.lon)).filter(Boolean);
+    const famous = listLandmarks().filter(m => ['temple-hall', 'pagoda', 'temple-gate', 'cliff-hall', 'great-buddha-hall'].includes(m.kind)).map(m => placeOf(raw, m.lat, m.lon)).filter(Boolean);
     // The grounds of a castle. Its outbuildings (storehouses, gatehouses, the well house) are old buildings of plaster and tile, not houses and not
     // the halls of the shrine that may stand in the same park: within 170 m of a point the map marks as a castle, a building whose height the map
     // does not give is built in the old manner (as a temple building is: timber, plaster, a tiled roof), never as a red shrine hall.
@@ -253,6 +283,7 @@ function buildBuildings(raw, preset, roads, zones) {
   const stations = [...(raw.osm?.nodes || []).filter(n => ['station', 'station_entrance'].includes(n.kind)),
     ...raw.pois.filter(p => ['railway_station', 'subway_entrance', 'train_station'].includes(p.class) ||
       (p.class === 'railway' && ['station', 'subway', 'halt'].includes(p.subclass)))];
+  const attractions=parkContext(raw.osm,parkFootprints(raw));
   const commercialZones = zones.filter(z => z.kind === 'commercial');
   function shopContext(f, x, z, front) {
     if (f.precinct || f.poi.size || ['public', 'industrial'].includes(f.zone)) return '';
@@ -274,14 +305,26 @@ function buildBuildings(raw, preset, roads, zones) {
     const rule = preset.classify.find(r => matches(r.when, f)) || { kind: 'house' };
     // A detached house with a pitched roof does not stand among office blocks. Where most of the built ground nearby belongs to large or tall
     // buildings, a small plot holds a small commercial building instead (a narrow shop or office with a flat roof).
-    const explicitKind = preset.kinds[mapped?.kind] && !(f.businesses?.length && ['house','townhouse'].includes(mapped.kind)) ? mapped.kind : null;
+    const hall=hallUse(mapped?.hallUse,domestic);
+    const annex=domestic&&mapped?.precinctOffice?.basis==='office-name';
+    const recorded=annex?'office':mapped?.kind||hall;
+    const explicitKind = preset.kinds[recorded] && !(f.businesses?.length && ['house','townhouse'].includes(recorded)) ? recorded : null;
     let kind = explicitKind || rule.kind;
+    // Do not turn churches or mosques into Japanese halls simply because
+    // the vector tile records the point as a place of worship.
+    if(!domestic&&preset.kinds.public&&['temple','shrine'].includes(kind))kind='public';
     if (!explicitKind && kind === 'shed' && mapped?.levels >= 3) {
       if (f.businesses?.length && preset.kinds.shop) kind='shop';
       else if (preset.kinds.office && ['commercial','retail'].includes(f.zone)) kind='office';
       else if (preset.kinds.apartment) kind='apartment';
     }
     let context = '';
+    const inPark=attractions.contains(cx,cz);
+    if (inPark && !explicitKind && !f.precinct && ['house','townhouse','apartment','office'].includes(kind)) {
+      if(preset.kinds.public && f.area>120 && !f.businesses?.length) kind='public';
+      else if(preset.kinds.shop) kind='shop';
+      context='amusement-park';
+    }
     if (!explicitKind && (kind === 'house' || kind === 'townhouse') && preset.kinds.shop && !f.precinct && !f.poi.size &&
         !['public', 'industrial'].includes(f.zone)) {
       context = shopContext(f, cx, cz, front);
@@ -300,7 +343,11 @@ function buildBuildings(raw, preset, roads, zones) {
       const t = Math.min(0.999, ((seed % 1000) / 1000) * 0.65 + bias * 0.35);
       levels = lo + Math.floor(t * (hi - lo + 1));
       if (spec.vary) { const u = ((seed >>> 3) % 100) / 100; if (u < (spec.vary.lower || 0)) levels = Math.max(1, levels - 1); else if (u > 1 - (spec.vary.upper || 0)) levels += 1; }   // a few are a floor lower or higher than their neighbours
+      if(inPark && !explicitKind && !b.cityLevels)levels=Math.min(levels,2);
       if (f.precinct && kind !== 'temple' && kind !== 'shrine') levels = Math.min(levels, 2);
+      // The normal office range is inappropriate for a shamusho.
+      // Recorded height and number of storeys still take precedence.
+      if(annex)levels=f.area>330?2:1;
       height = Math.round((ground + (levels - 1) * floor) * 10) / 10;
     }
     if (b.cityLevels || mapped?.levels) {
@@ -308,8 +355,12 @@ function buildBuildings(raw, preset, roads, zones) {
       if (b.height == null) height = ground + (levels - 1)*floor;
     }
     const out = { rings: b.rings, kind, height, levels, seed, known: b.height != null };
+    if(b.evidence && b.heightSource!=='osm')out.evidence=b.evidence;
+    if(b.cityLevels)out.levelsSource=b.heightSource;
+    if(b.height==null && (b.cityLevels||mapped?.levels))out.heightMethod='storeys';
+    if(b.height==null && mapped?.roofOnly)out.heightMethod='shelter';
     if(b.heightSource) out.heightSource=b.heightSource;
-    if(b.cityId) out.plateauId=b.cityId;
+    if(b.cityId && b.heightSource==='plateau') out.plateauId=b.cityId;
     if(b.cityRoof && !mapped?.style?.roofShape) {
       out.roofPlanes=b.cityRoof.planes;
       out.rings=[b.cityRoof.outline.slice(0,-1)];
@@ -317,10 +368,23 @@ function buildBuildings(raw, preset, roads, zones) {
     if(b.roofSample && !mapped?.style?.roof) out.roofSample=b.roofSample;
     if (mapped) {
       out.osmWay = mapped.id;
+      if(annex){
+        out.precinctOffice=mapped.precinctOffice;
+        if(!out.known&&!b.cityLevels&&!mapped.levels)out.heightMethod='precinct-office';
+      }
+      if(hall&&explicitKind===hall&&!mapped.kind){
+        const {basis,faith,form}=mapped.hallUse;
+        out.hallUse={basis,...(faith?{faith}:{}),...(form?{form}:{})};
+      }
       out.mappedFields = [...(explicitKind ? ['kind'] : []), ...(mapped.height && b.heightSource==='osm' ? ['height'] : []),
         ...(mapped.levels && !b.cityLevels ? ['levels'] : []), ...Object.keys(mapped.style || {})];
       for(const field of ['builtYear','fabric'])if(mapped[field]){
         out[field]=mapped[field];out.mappedFields.push(field);
+      }
+      if (mapped.roofOnly) {
+        out.roofOnly=true;
+        out.mappedFields.push('roofOnly');
+        if(!out.known) {out.height=4.25;out.levels=1;}
       }
       if (mapped.style) out.style = {...mapped.style};
     }
@@ -339,6 +403,7 @@ function buildBuildings(raw, preset, roads, zones) {
       out.tradeDistance = Math.round(match.distance * 100) / 100;
     }
     if (context) out.inferredUse = context;
+    if (inPark) out.inPark=true;
     if (b.minHeight > 0) out.minHeight = b.minHeight;                           // a part that starts above the ground (a tower's observation deck)
     if (front != null) out.road = front;
     const tags = [...f.poi];
@@ -367,7 +432,7 @@ function fitRoads(roads, buildings, size) {
     const room = gaps[Math.floor(gaps.length * 0.12)] - 0.25;            // towards the narrowest spot (ignoring a few outliers)
     if (room >= want) continue;
     if (road.sidewalk) { const left = room - road.width / 2; road.sidewalk = left >= 1 ? Math.round(left * 10) / 10 : 0; }
-    if (room < road.width / 2) road.width = Math.max(1.6, Math.round(room * 20) / 10);
+    if (road.widthSource!=='map' && room < road.width / 2) road.width = Math.max(1.6, Math.round(room * 20) / 10);
   }
 }
 
@@ -407,10 +472,12 @@ function tidyRoads(all) {
 }
 
 export function buildScene(raw, preset, options={}) {
+  raw=normaliseCenter(raw);
   if (raw.regional || options.commercial) raw=prepareRegion(raw,{plateau:true,aerial:true,points:true,...options});
-  const { roads, viaducts } = arrangeRails(tidyRoads(buildRoads(raw, preset)));
+  const tidal=tidalPaths(raw),fords=oceanFords(raw);
+  const { roads, viaducts } = arrangeRails(tidyRoads(buildRoads(raw, preset, new Set([...tidal.keys(),...fords]))));
   // where railway lines go underground: the ends of the tunnelled stretches (a track that stops at one of these has not reached the end of the line)
-  const railPortals = (raw.rails || []).filter(r => (r.brunnel === 'tunnel' || r.layer < 0) && r.points.length >= 2).flatMap(r => [r.points[0], r.points[r.points.length - 1]]);
+  const railPortals = (raw.rails || []).filter(r => (!['ground','elevated'].includes(railVisibility(r))) && r.points.length >= 2).flatMap(r => [r.points[0], r.points[r.points.length - 1]]);
   const passages = raw.roads.filter(r => r.brunnel === 'tunnel' && r.points.length >= 2).map(r => ({ points: r.points, width: 4, kind: 'passage' }));   // ways the map marks as passing under or through something: not laid as roads, but a gatehouse is known by one
   const { water, streams } = buildWater(raw, preset, roads);
   const { areas, zones } = buildAreas(raw, preset);
@@ -429,11 +496,27 @@ export function buildScene(raw, preset, options={}) {
     areas.push({ kind: 'plaza', finish: 'gravel', rings: rect(-W, W, -D - apron[1], D + apron[2]) });
     const hw = (m.width || 12) / 2 + 3.2; areas.push({ kind: 'plaza', rings: rect(-hw, hw, -D - 3.2, D + 3.2) });
     if (m.kind === 'temple-hall') areas.push({ kind: 'plaza', rings: rect(-3.6, 3.6, D + 3, D + apron[2] + 40) }); else if (m.kind === 'temple-gate') areas.push({ kind: 'plaza', rings: rect(-2.8, 2.8, -D - apron[1], D + apron[2]) }); }
-  const trackHalls = [], buildings = clearTracks(buildBuildings(raw, preset, roads, zones), roads, viaducts, trackHalls);
+  const trackHalls = [], buildings = estimateNeighborhoodHeights(clearTracks(buildBuildings(raw, preset, roads, zones), roads, viaducts, trackHalls),preset);
+  fitTracksideRoads(roads);
   fitRoads(roads, buildings, raw.size);
-  return { passages, osm: raw.osm || null,
+  const parkPolygons=parkFootprints(raw),roadWidthEvidence=observedRoadWidths(raw,roads);
+  return { ...(roadWidthEvidence.length?{roadWidthEvidence}:{}), passages, osm: raw.osm || null, ...(parkPolygons.length?{parkPolygons}:{}),
     format: SCENE_FORMAT,
-    name: raw.name, center: raw.center, size: raw.size, credits: raw.credits, preset: preset.name,
+    ...(raw.mapInfo?{mapInfo:raw.mapInfo}:{}),
+    ...(raw.dataSources?{dataSources:raw.dataSources}:{}),
+    // Keep the source network separate from the disjoint paths used by
+    // the renderer. Tunnels, bridges, direction and original classes
+    // remain available for research even if there is no visible road.
+    transport:[...(raw.roads||[]),...(raw.rails||[])].map(r=>({
+      points:r.points,class:r.class,subclass:r.subclass||'',layer:r.layer??0,
+      ...(tidal.has(r)?{tidal:true,tidalWay:tidal.get(r)}:fords.has(r)?{oceanFord:true}:{}),
+      brunnel:r.brunnel||'',oneway:r.oneway??0,
+      ...(r.location?{location:r.location}:{}),...(r.tunnel!=null?{tunnel:r.tunnel}:{}),...(r.covered!=null?{covered:r.covered}:{}),
+      ...(['rail','transit'].includes(r.class)?{railVisibility:railVisibility(r)}:{}),
+      ...(r.lanes?{lanes:r.lanes}:{}),...(r.width?{width:r.width}:{}),
+      ...(r.surface?{surface:r.surface}:{}),...(r.osmWay?{osmWay:r.osmWay}:{})
+    })),
+    name: raw.name, center: raw.center, ...(countryCode(raw.countryCode)?{countryCode:countryCode(raw.countryCode)}:{}), size: raw.size, credits: raw.credits, preset: preset.name,
     ...(raw.fringe?{fringe:raw.fringe}:{}),
     terrain: raw.terrain || null,
     horizon: raw.horizon?.tan?.length ? raw.horizon : null,
@@ -441,9 +524,13 @@ export function buildScene(raw, preset, options={}) {
     trackHalls,
     roads, viaducts, water, streams, areas, buildings,
     trees: raw.trees || [],
+    ...(raw.plateauTrees?.length?{plateauTrees:raw.plateauTrees}:{}),
+    ...(raw.streetTreeRoots?.length?{streetTreeRoots:raw.streetTreeRoots}:{}),
+    ...(raw.streetTreeEvidence?{streetTreeEvidence:raw.streetTreeEvidence}:{}),
     ...(raw.groundHints?{groundHints:raw.groundHints}:{}),
     ...(raw.aerialTrees?.length ? {aerialTrees:raw.aerialTrees} : {}),
-    pois: raw.pois.map(p => ((p.class === 'railway' || p.class === 'post' || p.class === 'bus') && p.subclass ? { x: p.x, z: p.z, class: p.class, subclass: p.subclass } : { x: p.x, z: p.z, class: p.class })),
+    pois: raw.pois.map(p=>({x:p.x,z:p.z,class:p.class,...(p.subclass?{subclass:p.subclass}:{}),
+      ...(p.name?{name:p.name}:{}),...(p.osmId?{osmId:p.osmId}:{}),...(p.source?{source:p.source}:{})})),
     // Things added by hand or by an AI. The builder places them as they are.
     extras: { props: [], models: [], notes: '' },
   };

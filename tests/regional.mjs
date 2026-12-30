@@ -22,6 +22,11 @@ for(let i=0;i<8;i++){
   assert.equal(b.roofSample,i&4?'#646e78':undefined);
 }
 const bad=async()=>{throw Error('offline')};
+const surviving=await regionalData(raw,opts,{plateau:async()=>plateau,aerial:bad});
+assert.deepEqual(surviving,{plateau});
+const retained=buildScene({...raw,regional:surviving},preset,opts).buildings[0];
+assert.equal(retained.heightSource,'plateau');
+assert.equal(retained.roofSample,undefined);
 assert.deepEqual(await regionalData(raw,opts,{plateau:bad,aerial:async()=>aerial}),{aerial});
 assert.deepEqual(await regionalData(raw,opts,{plateau:bad,aerial:bad}),{});
 let calls=0;
@@ -64,3 +69,94 @@ assert.deepEqual(groundHints(8,()=>[50,110,51,255]).green,[0,2,1,3]);
 assert.equal(groundHints(8,(x,z)=>Math.abs(x)<2?[75,74,76,255]:[140,141,139,255]).paved.length,4);
 assert.deepEqual(groundHints(8,()=>null),{paved:[],green:[]});
 console.log('Neighbouring mesh, duplicates, overlap, roof planes, vegetation and paved ground passed');
+
+import {readCityStream} from '../src/regional.js';
+import {speciesArchive,treeRecords,treeForm,checkedTrees} from '../src/city-trees.js';
+import {plantSurvey} from '../src/tree-survey.js';
+import {zipSync,strToU8} from 'three/addons/libs/fflate.module.js';
+import {C} from '../src/surface.js';
+{
+  const bytes=(data,width=17)=>new ReadableStream({
+    start(s){
+      const a=strToU8(data);
+      for(let i=0;i<a.length;i+=width)s.enqueue(a.subarray(i,i+width));
+      s.close();
+    }
+  });
+  const collection='<gml:Collection><bldg:BuildingPart>敷地</bldg:BuildingPart>'+xml+xml.replace('one','two')+'</gml:Collection>';
+  const list=await readCityStream(bytes(collection,1),raw);
+  assert.deepEqual(list.map(r=>r.id),['one','two'],'split tags and multibyte text');
+  assert.equal((await readCityStream(bytes(xml.slice(0,-6)),raw)).length,0);
+  assert.equal((await readCityStream(bytes(xml.slice(0,-12)+xml),raw)).length,1);
+  assert.equal((await readCityStream(bytes('<bldg:Building gml:id="huge">'+' '.repeat(9437271)+'</bldg:Building>'+xml,16384),raw)).length,1);
+  assert.equal(await readCityStream(bytes(collection),raw,undefined,50),undefined);
+  let cancelled=0;
+  const stream=new ReadableStream({cancel(){cancelled++}});
+  const abort=new AbortController();abort.abort();
+  assert.equal(await readCityStream(stream,raw,abort.signal),undefined);
+  assert.equal(stream.locked,false);assert.equal(cancelled,1);
+  const courtyard={...raw,buildings:[{rings:[poly,[[-1,-1],[-1,1],[1,1],[1,-1]]]}]};
+  const match=matchCity(courtyard,cityRecords(xml,courtyard));
+  assert.equal(match[0]?.height,9);assert(!match[0].roofPlanes);
+  const result=prepareRegion({...courtyard,regional:{plateau:{rows:match,credit}}},opts);
+  assert.equal(result.buildings[0].rings.length,2);
+  assert(!result.buildings[0].cityRoof);
+
+  const tree='<veg:SolitaryVegetationObject gml:id="veg_1"><veg:species codeSpace="codelists/SolitaryVegetationObject_species.xml">F44</veg:species>'+
+    '<veg:height uom="m">9.2</veg:height><veg:trunkDiameter uom="cm">27.2</veg:trunkDiameter>'+
+    '<uro:lod0Geometry><gml:Point><gml:pos>35.7053 139.6497 0</gml:pos></gml:Point></uro:lod0Geometry>'+
+    '<veg:lod2Geometry><gml:pos>35.7054 139.6497 55</gml:pos></veg:lod2Geometry></veg:SolitaryVegetationObject>';
+  const [r]=treeRecords(tree,raw);
+  assert.deepEqual(r,{id:'veg_1',x:0,z:0,height:9.2,trunk:.272,code:'F44'});
+  assert.equal(treeRecords(tree.replaceAll('lod0Geometry','lod2Geometry'),raw).length,0);
+  assert.equal(treeRecords(tree.replace('35.7053','36.7053'),raw).length,0);
+  assert.equal(treeRecords(tree.replace('uom="m"','uom="ft"'),raw)[0].height,undefined);
+  assert.equal(checkedTrees([r,{...r,id:'veg_2'},{...r,x:4},{...r,x:Infinity}],100).length,1);
+  const name='root/codelists/SolitaryVegetationObject_species.xml',dict=strToU8('<gml:Definition><gml:description>イチョウ</gml:description><gml:name>F44</gml:name></gml:Definition>');
+  const zip=zipSync({[name]:dict,'other.xml':strToU8('not a tree')});
+  assert.equal((await speciesArchive(zip)).get('F44'),'イチョウ');
+  assert.equal((await speciesArchive(zipSync({[name]:new Uint8Array(512001)}))).size,0);
+  assert.equal((await speciesArchive(new Uint8Array(2000001))).size,0);
+  assert.equal(treeForm('ケヤキ'),'zelkova');
+  assert.equal(treeForm('ソメイヨシノ'),'sakura');
+  const unicode=tree.replace(/<veg:species.*<\/veg:species>/,'<veg:species>ケヤキ</veg:species>');
+  assert.equal((await readCityStream(bytes(unicode,1),raw,undefined,3000,'veg'))[0].species,'ケヤキ');
+
+  const prefix='https://assets.cms.plateau.reearth.io/assets/qa/';
+  const files={bldg:[{code:'53394541',url:prefix+'b.gml',fileSize:147000000}],veg:[{code:'53394541',url:prefix+'v.gml',fileSize:2000000}]};
+  const city={year:2025,cityName:'Test',cityCode:'00000',metadataZipUrls:[prefix+'t_codelists.zip'],files};
+  const urls=[];
+  let missing=false;
+  globalThis.fetch=async url=>{
+    urls.push(url);
+    if(url.startsWith('https://api.plateauview.mlit.go.jp/'))return Response.json({cities:[city,city]});
+    if(url===prefix+'b.gml')return new Response(bytes(xml));
+    if(url===prefix+'v.gml')return new Response(bytes(tree));
+    if(url===prefix+'t_codelists.zip'&&!missing)return new Response(zip);
+    throw Error('unavailable');
+  };
+  try{
+    const data=await regionalData(raw,{plateau:true});
+    assert.equal(data.plateau?.vegetation?.[0].species,'イチョウ');
+    assert.equal(data.plateau.rows[0].id,'one');
+    assert.equal(urls.length,4,'one request per unique source');
+    const rich=buildScene({...raw,regional:data},preset,opts);
+    assert.equal(rich.plateauTrees[0].trunk,.272);
+    const noTrees=buildScene({...raw,regional:data},preset,{...opts,plateau:false});
+    assert(!noTrees.plateauTrees?.length);
+    missing=true;
+    const fallback=await regionalData(raw,{plateau:true});
+    assert.equal(fallback.plateau.vegetation[0].species,undefined);
+    assert.equal(fallback.plateau.vegetation[0].code,'F44');
+    assert.equal(fallback.plateau.rows.length,1);
+    const n=urls.length;
+    assert.deepEqual(await regionalData({...raw,center:[45.5,-73.5]},{plateau:true}),{});
+    assert.equal(n,urls.length);
+  }finally{globalThis.fetch=old;}
+  const clear={at:()=>false},surface={grid:{at:x=>x>=8?C.ARTERIAL:C.GRASS},railAt:()=>false,
+    landmarkWalk:x=>x===4,solids:{hit:()=>false},wet:clear,deck:clear};
+  const scene={size:100,plateauTrees:[r,{...r,x:.51,id:'v2'},{...r,x:4,id:'v3'},{...r,x:10,id:'v4'}]};
+  plantSurvey(scene,surface,{species:{}},()=>true);
+  assert.equal(surface.treeSurvey.placed,1);assert.deepEqual(surface.treeSurvey.excluded,{duplicate:1,approach:1,landUse:1});
+}
+console.log('Stream limits, partial CityGML, courtyards, vegetation records, species and offline fallback passed');

@@ -2,16 +2,9 @@
 // footprint, not millions of points. Easting, northing and elevation in metres.
 import { pointInPolygon } from './geo.js';
 
-export function tokyoXY(lat,lon) {
-  const rad=Math.PI/180, a=6378137, f=1/298.257222101, e=f*(2-f), ep=e/(1-e);
-  const M=p=>a*((1-e/4-3*e**2/64-5*e**3/256)*p
-    -(3*e/8+3*e**2/32+45*e**3/1024)*Math.sin(2*p)
-    +(15*e**2/256+45*e**3/1024)*Math.sin(4*p)-35*e**3/3072*Math.sin(6*p));
-  const p=lat*rad, t=Math.tan(p)**2, c=ep*Math.cos(p)**2;
-  const n=a/Math.sqrt(1-e*Math.sin(p)**2), u=(lon-139-50/60)*rad*Math.cos(p);
-  return [.9999*n*(u+(1-t+c)*u**3/6+(5-18*t+t*t+72*c-58*ep)*u**5/120),
-    .9999*(M(p)-M(36*rad)+n*Math.tan(p)*(u*u/2+(5-t+9*c+4*c*c)*u**4/24))];
-}
+import { zoneIXEastNorth } from './geo-reference.js';
+import { localFrame } from './coordinates.js';
+export const tokyoXY=zoneIXEastNorth;
 export async function tokyoPoints(file,raw) {
   const [lat,lon]=raw.center;
   if(lat<35.5||lat>35.84||lon<139.54||lon>139.94||file.size<227) return;
@@ -22,8 +15,9 @@ export async function tokyoPoints(file,raw) {
   if(format>10||step<20||offset<227||offset+step*count>file.size||count>25000000) return;
   const [sx,sy,sz,ox,oy,oz]=[131,139,147,155,163,171].map(i=>header.getFloat64(i,true));
   const cells=new Map(), key=(x,y)=>Math.floor(x/10)+','+Math.floor(y/10);
+  const frame=localFrame(raw.center);
   const targets=raw.buildings.map((b,i)=>{
-    const rings=b.rings.map(r=>r.map(([x,z])=>tokyoXY(lat-z/111132,lon+x/(111320*Math.cos(lat*Math.PI/180)))));
+    const rings=b.rings.map(r=>r.map(([x,z])=>tokyoXY(...frame.toLatLon(x,z))));
     const a=rings[0].map(p=>p[0]),d=rings[0].map(p=>p[1]);
     const item={rings,i,ground:[],roof:[]};
     if(b.minHeight>0||Math.max(...a)-Math.min(...a)>250||Math.max(...d)-Math.min(...d)>250)return item;
@@ -52,7 +46,7 @@ export async function tokyoPoints(file,raw) {
   const rows=[];
   for(const b of targets) if(b.ground.length>=10&&b.roof.length>=32){
     const height=Math.round((quantile(b.roof,.8)-quantile(b.ground,.5))*10)/10;
-    if(height>=2.5&&height<=350) rows.push({i:b.i,height});
+    if(height>=2.5&&height<=350) rows.push({i:b.i,height,samples:{ground:b.ground.length,roof:b.roof.length}});
   }
-  if(rows.length) return {rows,credit:{text:'東京都デジタルツイン実現プロジェクト 区部点群データ（東京都）高さ推定 / adapted, CC BY 4.0',link:'https://www.geospatial.jp/ckan/dataset/tokyopc-23ku-2024'}};
+  if(rows.length) return {rows,imported:new Date().toISOString(),credit:{text:'東京都デジタルツイン実現プロジェクト 区部点群データ（東京都）高さ推定 / adapted, CC BY 4.0',link:'https://www.geospatial.jp/ckan/dataset/tokyopc-23ku-2024'}};
 }

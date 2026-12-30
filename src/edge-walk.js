@@ -28,7 +28,9 @@ export function edgeWalk(core,edge,pos,indices,wet,period,items){
   }
   for(let k=0;k<indices.length;k+=3){
     const a=indices[k],b=indices[k+1],c=indices[k+2];
-    if(a>=period*3)break;
+    // Ring spacing varies with the available DEM. Stop at the first
+    // complete ring beyond the actual extension instead of counting rings.
+    if(a>=period&&extent(pos[a*3],pos[a*3+2])>=limit+1)break;
     if(wet(a)||wet(b)||wet(c))continue;
     const x=pos[a*3],z=pos[a*3+2],y=pos[a*3+1];
     const u=pos[b*3],v=pos[b*3+2],p=pos[c*3],q=pos[c*3+2];
@@ -41,7 +43,7 @@ export function edgeWalk(core,edge,pos,indices,wet,period,items){
   function prepare(point){
     if(!point)return;
     const {x,z}=point;
-    if(extent(x,z)<h-32){if(prev!==null){active.clear();prev=null;}return;}
+    if(extent(x,z)<h-32){if(prev!==null){active.clear();surface.activeCells=0;prev=null;}return;}
     const i=cell(x),j=cell(z),key=id(i,j);
     if(key===prev)return;
     prev=key;
@@ -58,6 +60,7 @@ export function edgeWalk(core,edge,pos,indices,wet,period,items){
       active.set(k,{...bin,walls});
     }
     for(const k of active.keys())if(!keep.has(k))active.delete(k);
+    surface.activeCells=active.size;
   }
   const lookup=(x,z)=>active.get(id(cell(x),cell(z)));
   function floor(x,z){
@@ -95,7 +98,9 @@ export function edgeWalk(core,edge,pos,indices,wet,period,items){
     if(extent(x,z)>=h){const v=floor(x,z);if(Number.isFinite(v))return v;}
     return core.heightAt(x,z);
   };
-  return {...core,half:limit,prepare,canWalk,heightAt,
+  // A getter closing over the grid can retain a previous town through
+  // shared object descriptors. Update the count only when the grid changes.
+  const surface={...core,half:limit,prepare,canWalk,heightAt,
     groundAt:(x,z,y)=>extent(x,z)<h?core.groundAt(x,z,y):heightAt(x,z),
     classAt(x,z){
       if(extent(x,z)<h)return core.classAt(x,z);
@@ -105,6 +110,7 @@ export function edgeWalk(core,edge,pos,indices,wet,period,items){
     deck:{at:(x,z)=>extent(x,z)<h&&core.deck.at(x,z)},
     wet:{at:(x,z)=>extent(x,z)<h&&core.wet.at(x,z)},
     roomy:(x,z,policy)=>extent(x,z)>=h-1||core.roomy(x,z,policy),
-    get activeCells(){return active.size;}
+    activeCells:0
   };
+  return surface;
 }

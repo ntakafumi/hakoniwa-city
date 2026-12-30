@@ -96,3 +96,10 @@ Use `"visualDetail": false` to skip the extra finish.
 各定義に `"visualDetail": {"material": "steel"}` を加えると、仕上げを指定できます。
 指定できる値は `steel`、`stone`、`timber`、`panel` です。
 追加の仕上げを省く場合は `"visualDetail": false` を指定します。
+
+
+### Kyoko-chi (Kinkaku-ji)
+A local freshwater material is used only when the full mapped pond and five inner islands are confirmed. Source: [official temple guide](https://www.shokoku-ji.jp/kinkakuji/guide/), [OSM relation 1407006](https://www.openstreetmap.org/relation/1407006) (retrieved 2026-12-26). The official photographs are visual references only; no photograph or texture is reproduced. Geometry, other water bodies, collision and vegetation are unchanged. The pavilion model is unchanged in this pass.
+
+### Golden Pavilion visual refinement
+Only geometry and the original procedural shingle material are changed when the mapped central hall is confirmed. The existing map association, replaced footprint set and collision proxy are preserved. See [Japanese evidence and limitations](HERITAGE.ja.md). No photo assets are reused.

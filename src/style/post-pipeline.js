@@ -44,27 +44,28 @@ const vec3 spiral[16] = vec3[16](
   }).join(',')}
 );
 
-vec3 viewPosition(vec2 uv) {
-  float depth = texture2D(tDepth, uv).x;
+vec3 unprojectDepth(vec2 uv, float depth) {
   vec4 clip = vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
   vec4 view = inverseProjection * clip;
   return view.xyz / view.w;
 }
+vec3 viewPosition(vec2 uv) { return unprojectDepth(uv, texture2D(tDepth, uv).x); }
 float hash(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 
 void main() {
   float depth = texture2D(tDepth, vUv).x;
   if (depth >= 0.9999) { gl_FragColor = vec4(1.0); return; }
-  vec3 p = viewPosition(vUv);
+  vec3 p = unprojectDepth(vUv, depth);
+  float fade = 1.0 - smoothstep(90.0, 150.0, -p.z);
+  if (fade <= 0.0) { gl_FragColor = vec4(1.0); return; }
+
+
   vec2 px = 1.0 / resolution;
   // Normal from the nearer neighbour on each axis, which keeps silhouettes clean.
   vec3 r = viewPosition(vUv + vec2(px.x, 0.0)) - p, l = p - viewPosition(vUv - vec2(px.x, 0.0));
   vec3 u = viewPosition(vUv + vec2(0.0, px.y)) - p, d = p - viewPosition(vUv - vec2(0.0, px.y));
   vec3 dx = abs(r.z) < abs(l.z) ? r : l, dy = abs(u.z) < abs(d.z) ? u : d;
   vec3 n = normalize(cross(dx, dy));
-  float fade = 1.0 - smoothstep(90.0, 150.0, -p.z);
-  if (fade <= 0.0) { gl_FragColor = vec4(1.0); return; }
-
   float angle = hash(gl_FragCoord.xy) * 6.2831853;
   vec3 tangent = normalize(cross(n, abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
   vec3 bitangent = cross(n, tangent);
@@ -159,6 +160,8 @@ uniform sampler2D tAO;
 uniform sampler2D tDepth;
 uniform float air;
 uniform vec3 skyElevation;
+uniform vec3 airSun;
+uniform float lowSun;
 uniform float exposure, bloomStrength, aoStrength, saturation, contrast, vignette;
 uniform vec3 tint;
 // v8.18: depth of field, for the opening movie only (strength 0 everywhere else: one test and the plain texture read).
@@ -168,6 +171,35 @@ uniform vec2 sunScreen, toonTexel;
 uniform float shaftStrength, toon, camNearT, camFarT, toonWidth, toonInk, toonPx;
 float toonDepth(vec2 uv) { return camNearT * camFarT / (camFarT - texture2D(tDepth, uv).x * (camFarT - camNearT)); }
 uniform vec3 shaftColor;
+uniform sampler2D airShadow;
+uniform mat4 viewToLight;
+uniform vec2 raySlope;
+uniform bool sunVolume;
+// r180 PCF shadows store the nearest light-space depth as RGBA8.
+float litColumn(vec3 ray, float endZ) {
+  vec3 origin = viewToLight[3].xyz;
+  vec3 delta = mat3(viewToLight) * ray;
+  float span = min(92., endZ * length(ray));
+  vec3 stride = delta * (span / (12. * length(ray)));
+  vec3 p = origin + stride * .5;
+  // Integrate transmittance from the eye. Far slices see less incident light.
+  float transmission = exp(-span * (.032 / 12.));
+  float sliceWeight = 1. - transmission;
+  float lit = 0.;
+  // A shadow crossing a slice covers only part of its length.
+  float penumbra = max(.00032, .5 * abs(stride.z));
+  for (int i = 0; i < 12; ++i) {
+    vec3 edge = min(p, 1. - p);
+    float inside = min(min(edge.x, edge.y), edge.z);
+    float z = dot(texture2D(airShadow, clamp(p.xy, 0., 1.)),
+      vec4(255./256., 255./65536., 255./16777216., 1./16777216.));
+    // Fade to neutral haze at the moving shadow boundary.
+    lit += sliceWeight * mix(.4, smoothstep(-penumbra,penumbra,z-p.z),smoothstep(0.,.065,inside));
+    sliceWeight *= transmission;
+    p += stride;
+  }
+  return lit;
+}
 varying vec2 vUv;
 
 float viewDistance(vec2 uv) { float d = texture2D(tDepth, uv).x; return camNear * camFar / (camFar - d * (camFar - camNear)); }
@@ -203,17 +235,30 @@ void main() {
   float ao = texture2D(tAO, vUv).r;
   hdr *= mix(1.0, ao, aoStrength);
   hdr += texture2D(tBloom, vUv).rgb * bloomStrength;
-  if (shaftStrength > 0.0) {                              // light shafts: march towards the sun on screen; sky that is visible along the way lets light through
+  float surfaceDepth = texture2D(tDepth, vUv).x;
+  float eyeZ = camNear * camFar / (camFar - surfaceDepth * (camFar - camNear));
+  if (shaftStrength > 0.0) {
     vec2 toSun = sunScreen - vUv; float lit = 0.0, distanceToSun = length(toSun);
-    for (int i = 1; i <= 24; i++) {
-      float f = float(i) / 24.0; vec2 at = vUv + toSun * f * 0.92;
-      float open = step(0.99999, texture2D(tDepth, clamp(at, 0.001, 0.999)).x);
-      lit += open * (1.0 - smoothstep(0.0, 0.6, distanceToSun*(1.0-f*0.92))) * (1.0 - f * 0.7);
+    if (sunVolume) {
+      // Angular separation remains stable when the viewport rotates or the lens changes.
+      vec3 sunRay = normalize(vec3((sunScreen * 2. - 1.) * raySlope, -1.));
+      vec3 eyeRay = normalize(vec3((vUv * 2. - 1.) * raySlope, -1.));
+      float phase = smoothstep(.45, .995, dot(sunRay,eyeRay));
+      if (phase > 0.) {
+        vec3 ray = vec3((vUv * 2. - 1.) * raySlope, -1.);
+        hdr += shaftColor * (.34 * phase * shaftStrength * litColumn(ray,eyeZ));
+      }
+    } else if (distanceToSun < 1.1) {
+      for (int i = 1; i <= 24; i++) {
+        float f = float(i) / 24.0; vec2 at = vUv + toSun * f * 0.92;
+        float open = step(0.99999, texture2D(tDepth, clamp(at, 0.001, 0.999)).x);
+        lit += open * (1.0 - smoothstep(0.0, 0.6, distanceToSun*(1.0-f*0.92))) * (1.0 - f * 0.7);
+      }
+      hdr += shaftColor * (lit / 24.0) * shaftStrength * (1.0 - smoothstep(0.2, 1.1, distanceToSun));
     }
-    hdr += shaftColor * (lit / 24.0) * shaftStrength * (1.0 - smoothstep(0.2, 1.1, distanceToSun));
   }
   // v6 drew the painted sky without tone mapping; keep its colours exactly.
-  bool sky = texture2D(tDepth, vUv).x >= 0.99999;
+  bool sky = surfaceDepth >= 0.99999;
   vec3 c = (sky ? clamp(hdr, 0.0, 1.0) : aces(hdr)) * tint;
   if (toon > 0.0) {                                       // anime look: flat colour steps, cool shadows, and ink lines
     float l0 = dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -246,11 +291,22 @@ void main() {
   c = max((c - 0.5) * contrast + 0.5, c * 0.45);   // contrast, with a floor: the plain formula sent every dark colour in shade below zero, so dark things in shadow (a manhole, a tree trunk, a charcoal wall) came out as flat black shapes
   if (air > 0.0 && !sky) {
     // Keep the foreground clear and separate successive blocks with distance.
-    float distanceM = max(0.0, toonDepth(vUv) - 14.0);
+    // Use the actual optical path, including rays near the screen edges.
+    vec2 slope = (vUv*2.-1.)*raySlope;
+    float rayLength = length(vec3(slope,1.));
+    float distanceM = max(0.0, eyeZ*rayLength - 14.0);
     float depthBand = smoothstep(18.,116.,distanceM);
     float haze = (.22+.22*depthBand) * (1.0 - exp(-air * distanceM));
-    float horizon = 1.-smoothstep(.05,.53,abs(dot(skyElevation,vec3(vUv*2.-1.,1.))));
+    float horizon = 1.-smoothstep(.05,.53,abs(dot(skyElevation,vec3(vUv*2.-1.,1.)))/rayLength);
     vec3 airLight=mix(vec3(.59,.725,.89),vec3(.745,.815,.88),horizon);
+    // Broad forward scattering stays aligned with the sun off screen.
+    // Keep optical depth unchanged and leave nearby and night colours alone.
+    if(lowSun>0.){
+      float cosine=clamp(dot(airSun,vec3(slope,-1.))/rayLength,-1.,1.);
+      float forwardGlow=smoothstep(.12,.99,cosine);
+      vec3 horizonTint=mix(vec3(-.04,.005,.038),vec3(.32,.024,-.29),forwardGlow);
+      airLight+=horizonTint*(lowSun*horizon*depthBand);
+    }
     c = mix(c,airLight,haze);
   }
   vec2 q = vUv - 0.5;
@@ -270,6 +326,10 @@ export function createPostPipeline(renderer) {
   quad.frustumCulled = false;
   const quadScene = new T.Scene(); quadScene.add(quad);
   const quadCamera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  // This private fullscreen pass never moves. Freeze after the first update.
+  quadScene.updateMatrixWorld(true);
+  quadCamera.updateMatrixWorld(true);
+  quadScene.matrixWorldAutoUpdate = quadCamera.matrixWorldAutoUpdate = false;
   const size = new T.Vector2();
   const white = new T.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); white.needsUpdate = true;
   const black = new T.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); black.needsUpdate = true;
@@ -279,7 +339,9 @@ export function createPostPipeline(renderer) {
   const bright = pass(BRIGHT_FRAG, { tColor: { value: null }, threshold: { value: 0.9 } });
   const down = pass(DOWN_FRAG, { tColor: { value: null }, texel: { value: new T.Vector2() } });
   const up = pass(UP_FRAG, { tColor: { value: null }, tBase: { value: null }, texel: { value: new T.Vector2() } });
-  const final = pass(FINAL_FRAG, { skyElevation:{value:new T.Vector3()}, air: { value: 0 }, toon: { value: 0 }, toonTexel: { value: new T.Vector2() }, toonWidth: { value: 1.6 }, toonInk: { value: 0.85 }, toonPx: { value: 0.001 }, camNearT: { value: 0.2 }, camFarT: { value: 6000 }, sunScreen: { value: new T.Vector2(0.5, 0.5) }, shaftStrength: { value: 0 }, shaftColor: { value: new T.Vector3(1, 0.8, 0.55) }, dofStrength: { value: 0 }, dofFocus: { value: 10 }, dofRange: { value: 5 }, camNear: { value: .1 }, camFar: { value: 350 }, dofTexel: { value: new T.Vector2() },
+  const final = pass(FINAL_FRAG, {
+    airShadow:{value:null}, viewToLight:{value:new T.Matrix4()}, raySlope:{value:new T.Vector2()}, sunVolume:{value:false},
+    skyElevation:{value:new T.Vector3()}, airSun:{value:new T.Vector3()}, lowSun:{value:0}, air: { value: 0 }, toon: { value: 0 }, toonTexel: { value: new T.Vector2() }, toonWidth: { value: 1.6 }, toonInk: { value: 0.85 }, toonPx: { value: 0.001 }, camNearT: { value: 0.2 }, camFarT: { value: 6000 }, sunScreen: { value: new T.Vector2(0.5, 0.5) }, shaftStrength: { value: 0 }, shaftColor: { value: new T.Vector3(1, 0.8, 0.55) }, dofStrength: { value: 0 }, dofFocus: { value: 10 }, dofRange: { value: 5 }, camNear: { value: .1 }, camFar: { value: 350 }, dofTexel: { value: new T.Vector2() },
     tColor: { value: null }, tBloom: { value: black }, tAO: { value: white }, tDepth: { value: null },
     exposure: { value: 1.05 }, bloomStrength: { value: 0.2 }, aoStrength: { value: 0.6 },
     saturation: { value: 1 }, contrast: { value: 1 }, vignette: { value: 0.15 }, tint: { value: new T.Vector3(1, 1, 1) },
@@ -307,8 +369,9 @@ export function createPostPipeline(renderer) {
     sceneTarget = target(w, h, { depthBuffer: true, depthTexture, samples: settings.msaa });
     if (settings.ao) {
       const aw = Math.ceil(w / 2), ah = Math.ceil(h / 2);
-      aoTarget = target(aw, ah, { type: T.UnsignedByteType });
-      aoBlurTarget = target(aw, ah, { type: T.UnsignedByteType });
+      // Both AO consumers sample only red. Keep the same UNORM8 precision.
+      aoTarget = target(aw, ah, { type: T.UnsignedByteType, format: T.RedFormat });
+      aoBlurTarget = target(aw, ah, { type: T.UnsignedByteType, format: T.RedFormat });
     }
     if (settings.bloom) {
       let bw = Math.ceil(w / 2), bh = Math.ceil(h / 2);
@@ -333,7 +396,11 @@ export function createPostPipeline(renderer) {
     setToon(amount) { final.uniforms.toon.value = amount; },
     // Outline strength 0..1: sets both how dark and how wide the ink lines are (width is in CSS pixels, so it looks the same on high-density screens).
     setOutline(amount) { outline = Math.max(0, Math.min(1, amount)); },
-    setShafts(x, y, strength, color) { final.uniforms.sunScreen.value.set(x, y); final.uniforms.shaftStrength.value = strength; if (color) final.uniforms.shaftColor.value.set(color.r, color.g, color.b); },
+    setShafts(x, y, strength, color, direction) {
+      const u=final.uniforms;
+      u.lowSun.value=direction ? T.MathUtils.smoothstep(direction.y,0,.1)*(1-T.MathUtils.smoothstep(direction.y,.16,.54)) : 0;
+      if(direction)u.airSun.value.copy(direction);
+      final.uniforms.sunScreen.value.set(x, y); final.uniforms.shaftStrength.value = strength; if (color) final.uniforms.shaftColor.value.set(color.r, color.g, color.b); },
     setFocus(f) { focus = f && f.strength > 0 ? { distance: f.distance, range: Math.max(.05, f.range), strength: f.strength } : null; },
     resize() { build(); },
     /**
@@ -345,12 +412,13 @@ export function createPostPipeline(renderer) {
       try { renderer.setRenderTarget(settings.post && sceneTarget ? sceneTarget : null); const done = renderer.compileAsync(scene, camera); renderer.setRenderTarget(null); return done.catch(() => {}); }
       catch { renderer.setRenderTarget(null); return Promise.resolve(); }
     },
-    render(scene, camera) {
+    render(scene, camera, afterScene, sun) {
       look = globalThis.hakoniwaLook?.grade ? { ...base, ...globalThis.hakoniwaLook.grade } : base;   // (hakoniwaLook: tuning from the console)
       if (!settings.post || !sceneTarget) { renderer.setRenderTarget(null); renderer.render(scene, camera); return; }
       const shadowUpdate = renderer.shadowMap.autoUpdate;
       renderer.setRenderTarget(sceneTarget);
       renderer.render(scene, camera);
+      afterScene?.();
       renderer.shadowMap.autoUpdate = false; // the fullscreen passes must not redraw shadow maps
 
       let aoTexture = white;
@@ -390,13 +458,29 @@ export function createPostPipeline(renderer) {
 
       const u = final.uniforms; u.air.value = look.air || 0;
       const eye=camera.matrixWorld.elements, lens=camera.projectionMatrix.elements;
+      // Read only the shadow produced by this main render, never the mirror pass.
+      u.camNear.value=camera.near; u.camFar.value=camera.far;
+      const shadow=sun?.shadow, map=shadow?.map;
+      const useVolume=!!(u.air.value>0 && u.shaftStrength.value>0 && !u.toon.value &&
+        camera.isPerspectiveCamera && renderer.shadowMap.enabled && sun?.castShadow &&
+        T.REVISION==='180' && renderer.shadowMap.type===T.PCFSoftShadowMap &&
+        map?.texture && !map.depthTexture && !renderer.capabilities.reverseDepthBuffer);
+      u.sunVolume.value=useVolume;
+      u.airShadow.value=useVolume?map.texture:null;
+      if(useVolume){
+        u.viewToLight.value.multiplyMatrices(shadow.matrix,camera.matrixWorld);
+      }
+      u.raySlope.value.set(1/lens[0],1/lens[5]);
+      if(u.lowSun.value>0)u.airSun.value.transformDirection(camera.matrixWorldInverse);
       u.skyElevation.value.set(eye[1]/lens[0],eye[5]/lens[5],-eye[9]);
       u.tColor.value = sceneTarget.texture; u.tDepth.value = sceneTarget.depthTexture; u.tBloom.value = bloomTexture; u.tAO.value = aoTexture;
       u.exposure.value = look.exposure; u.bloomStrength.value = settings.bloom ? look.bloom / BLOOM_LEVELS * 2.2 : 0;
       u.aoStrength.value = settings.ao ? look.ao : 0;
       u.saturation.value = look.saturation; u.contrast.value = look.contrast; u.vignette.value = look.vignette;
       u.tint.value.fromArray(look.tint);
-      u.toonTexel.value.set(1 / sceneTarget.width, 1 / sceneTarget.height); u.toonWidth.value = (0.8 + 1.5 * outline) * Math.max(1, sceneTarget.height / Math.max(1, renderer.domElement.clientHeight || sceneTarget.height)); u.toonInk.value = Math.min(1, outline * 1.45); u.toonPx.value = 2 * Math.tan((camera.fov || 50) * Math.PI / 360) / sceneTarget.height; u.camNearT.value = camera.near; u.camFarT.value = camera.far;
+      if (u.toon.value > 0) {
+        u.toonTexel.value.set(1 / sceneTarget.width, 1 / sceneTarget.height); u.toonWidth.value = (0.8 + 1.5 * outline) * Math.max(1, sceneTarget.height / Math.max(1, renderer.domElement.clientHeight || sceneTarget.height)); u.toonInk.value = Math.min(1, outline * 1.45); u.toonPx.value = 2 * Math.tan((camera.fov || 50) * Math.PI / 360) / sceneTarget.height; u.camNearT.value = camera.near; u.camFarT.value = camera.far;
+      }
       u.dofStrength.value = focus ? focus.strength * sceneTarget.height / 1080 : 0; if (focus) { u.dofFocus.value = focus.distance; u.dofRange.value = focus.range; u.camNear.value = camera.near; u.camFar.value = camera.far; u.dofTexel.value.set(1 / sceneTarget.width, 1 / sceneTarget.height); }
       draw(final, null);
       renderer.shadowMap.autoUpdate = shadowUpdate;

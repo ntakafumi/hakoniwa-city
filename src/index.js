@@ -13,7 +13,19 @@ export { beam as landmarkBeam, drum as landmarkDrum, drawLatticeTower } from './
 export { mergePreset } from './merge.js';
 export { applyConditions, TIMES, WEATHERS, SEASONS } from './atmosphere.js';
 export { createGame } from './play.js';
+export {createTownSound} from './soundscape.js';
 export { loadPreset, boot, PRESETS } from './app.js';
 export { t, setLanguage, getLanguage, LANGUAGES, MESSAGES } from './i18n.js';
 export { fontsReady } from './fonts.js';   // await this before buildWorld(): the lettering of the signs (five faces, cut down to the town's own words)
 export { TRADES } from './trades.js';
+
+export { moonPosition } from './moon.js';
+export { solarPosition, sunForHour, suggestZone, offsetAt, localDateTime, seasonForDate } from './solar.js';
+export { localFrame } from './coordinates.js';
+export { querySurface } from './spatial.js';
+
+export { spatialReference, transformPair, clockSeconds, AXES } from './geo-reference.js';
+export { createSpatialIndex, distanceTo, intersects } from './spatial-index.js';
+export { buildingEvidence, buildingKeys } from './feature-evidence.js';
+export { readSpatialLayer, layerAt, STUDY_FORMAT } from './spatial-data.js';
+export { createStudy, exampleLayer } from './study.js';

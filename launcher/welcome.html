@@ -1,0 +1,27 @@
+<link rel="stylesheet" href="welcome.css">
+<section id="welcome" aria-label="HakoniwaCity">
+  <div id="postcard">
+    <img id="emblem" src="logo.svg" alt="HakoniwaCity" width="956" height="240">
+    <div id="place-label">
+      <p id="where-map">上野　/　UENO, TOKYO</p>
+      <small>
+        OpenFreeMap © OpenMapTiles · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a><br>
+        <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener noreferrer">GSI Japan · 国土地理院の標高タイルを加工</a>
+        <span id="map-more"><br><span id="model-credit">PLATEAU · <span id="map-extra">PLATEAU-Ortho 2023</span> · </span><a href="MAP-SOURCES.txt" target="_blank" rel="noopener noreferrer">Sources</a></span>
+      </small>
+    </div>
+  </div>
+  <div id="entry" aria-live="polite">
+    <section id="languages">
+      <p class="step"><b>01</b> / 02</p>
+      <h2 lang="ja">言語を選んでください</h2>
+      <p class="intro" lang="en">Choose your language</p>
+      <div class="choices">
+        <button type="button" id="start-ja" lang="ja">日本語 <span aria-hidden="true">→</span></button>
+        <button type="button" id="start-en" lang="en">English <span aria-hidden="true">→</span></button>
+      </div>
+    </section>
+  </div>
+  <input id="first-glb" type="file" accept=".glb,model/gltf-binary" hidden>
+</section>
+<noscript>JavaScript を有効にしてください。 Please enable JavaScript.</noscript>

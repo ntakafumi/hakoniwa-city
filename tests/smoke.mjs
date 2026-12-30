@@ -2,7 +2,8 @@
 //   node tests/smoke.mjs
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { buildScene, sceneSummary } from '../src/spec.js';
+import { buildScene, sceneSummary, railVisibility } from '../src/spec.js';
+import { planRailRoutes } from '../src/rails.js';
 import { buildSurface, C } from '../src/surface.js';
 import { mergePieces, polygonArea, clipLineRect } from '../src/geo.js';
 import { mergePreset } from '../src/merge.js';
@@ -89,3 +90,49 @@ assert.equal(clipLineRect([[-5, 0], [5, 0]], -3, -3, 3, 3)[0][0][0], -3);
     assert.equal(parsed.ways[0].lanes, 4); assert.equal(parsed.ways[0].maxspeed, 50); assert.ok(parsed.ways[0].points[1][1] < -100, 'north is −z'); assert.ok(parsed.nodes[0].x > 80 && parsed.nodes[0].kind === 'signal'); }
   for (const j of g.junctions) for (const c of j.connections) assert.ok(g.lanes.some(l => l.id === c.from && l.to === j.id) && g.lanes.some(l => l.id === c.to && l.from === j.id), 'a connection joins a lane that arrives to one that leaves'); }
 console.log('All tests passed');
+
+
+ // Railway map fragments carry grade and service evidence. Join a main
+ // railway across a bridge even when a tile reverses one fragment.
+ {
+   const line=(points,extra={})=>({class:'rail',subclass:'rail',points,...extra});
+   const raw={format:'hakoniwa-raw-v1',name:'Rail grade and continuity',center:[35,139],size:300,credits:[],water:[],waterways:[],areas:[],trees:[],terrain:null,roads:[],buildings:[],pois:[],
+     rails:[line([[-149,0],[-17,0]]),line([[-17,0],[17,0]],{brunnel:'bridge',layer:1}),line([[149,0],[17,0]]),
+      line([[-149,6],[-17,6]]),line([[17,6],[-17,6]],{brunnel:'bridge',layer:1}),line([[17,6],[149,6]]),
+      line([[-149,20],[149,20]],{brunnel:'tunnel',layer:1,service:'yard'}),
+      line([[-149,30],[149,30]],{layer:-2}),
+      line([[-149,40],[149,40]],{class:'transit',subclass:'subway'}),
+      line([[-149,50],[149,50]],{class:'transit',subclass:'subway',layer:2}),
+      line([[-149,65],[149,65]],{service:'yard'}),
+      line([[-149,75],[149,75]],{class:'transit',subclass:'subway',brunnel:'bridge'}),
+      line([[-149,85],[149,85]],{location:'underground'}),line([[-149,95],[149,95]],{tunnel:'yes'})]};
+   const s=buildScene(raw,base),ground=s.roads.filter(r=>r.kind==='rail');
+   assert.equal(s.transport.length,raw.rails.length,'Source tunnel and unknown subway records retained');
+   assert(!ground.some(r=>r.points.some(p=>[20,30,40,50,75,85,95].includes(p[1]))));
+   assert.equal(s.viaducts.length,4,'Short bridges and positive-layer subway are elevated');
+   assert(s.viaducts.every(r=>r.railLayer>0||r.railSubclass==='subway'&&r.bridge));
+   assert(s.transport.some(r=>r.location==='underground')&&s.transport.some(r=>r.tunnel==='yes'));
+   const routes=planRailRoutes([...ground.map(road=>({road,elevated:false})),...s.viaducts.map(road=>({road,elevated:true}))]);
+   const main=routes.filter(r=>!r.service&&r.parts.length===3);assert.equal(main.length,2);
+   for(const r of main){assert.equal(Math.round(r.parts.at(-1).to),298);assert.equal(r.parts.filter(p=>p.elevated).length,1);assert(Math.abs(r.road.points[0][0])===149&&Math.abs(r.road.points.at(-1)[0])===149);}
+   assert.equal(routes.filter(r=>r.service).length,1,'Yard is static, not a main-line route');
+   const same=(p)=>({road:line(p),elevated:false});
+   const uncertain=planRailRoutes([same([[-30,0],[0,0]]),same([[0,.2],[30,.2]]),same([[0,-.2],[30,-.2]])]);
+   assert.equal(uncertain.length,3,'Ambiguous switches are not guessed');
+   const serviceOnly=planRailRoutes([same([[-30,0],[0,0]]),{road:line([[0,0],[30,0]],{railService:'yard'}),elevated:false}]);
+   assert.equal(serviceOnly.length,2);
+   assert.equal(railVisibility({subclass:'subway',location:'surface'}),'ground');
+   assert.equal(railVisibility({subclass:'subway',brunnel:'bridge'}),'elevated');
+   assert.equal(railVisibility({subclass:'subway',brunnel:'tunnel',layer:1}),'covered');
+   assert.equal(railVisibility({subclass:'subway',brunnel:'tunnel',layer:-2}),'underground');
+   assert.equal(railVisibility({layer:-2}),'lower-unverified');
+   assert.equal(railVisibility({location:'underground',brunnel:'bridge',layer:1}),'underground');
+   assert.equal(railVisibility({subclass:'subway'}),'unverified');
+   assert.equal(railVisibility({tunnel:'true'}),'underground');
+   assert.equal(s.transport.find(r=>r.layer===1&&r.brunnel==='tunnel').railVisibility,'covered');
+   assert.equal(s.transport.find(r=>r.layer===-2).railVisibility,'lower-unverified');
+   const extra=buildScene({...raw,rails:[line([[-149,0],[149,0]],{class:'transit',subclass:'subway',location:'surface'}),line([[-149,50],[149,50]],{location:'elevated'})]},base);
+   assert.equal(extra.roads.filter(r=>r.kind==='rail').length,1);
+   assert.equal(extra.viaducts.length,1);
+   console.log('Rail grade, underground exclusions and route joins passed');
+ }

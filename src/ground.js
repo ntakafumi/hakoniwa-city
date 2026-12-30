@@ -1,7 +1,17 @@
+import {paintEntry} from './landmarks/entry-paving.js';
+import {kerbBeds} from './style/kerb-beds.js';
+import {openBlocks} from "./style/open-block.js";
+import {pavementHints,finishes} from './taito-paving.js';
+import {shadeApproaches} from './landmarks/precinct-ground.js';
+import {trailBed} from './style/trail-bed.js';
+import { pathFinish } from './park-garden.js';
+import { waterView } from './style/water-view.js';
+import { parkContext } from './park-context.js';
 import { mapSites } from './mapped-sites.js';
 import { mappedCrossings } from './mapped-crossings.js';
-import { paintStation } from './station-square.js';
+import { restAreas, paintStation } from './station-square.js';
 import { busBays } from './bus-bays.js';
+import { shorePainter } from './style/shore-paint.js';
 import { groundUpdates } from './ground-update.js';
 import {approachPainter} from './approach.js';
 import {paintCourt} from './tower-court.js';
@@ -11,7 +21,7 @@ import {trench,ironCover} from './road-wear.js';
 // That way junction seams and overlapping surfaces never flicker, and any road network holds together.
 import { scannedSurface } from './style/surfaces.js';
 import * as THREE from 'three';
-import { Grid, distanceField, strokeLine, walkPolyline, polylineLength, distToPolyline } from './geo.js';
+import { pointInPolygon, fillPolygon, Grid, distanceField, strokeLine, walkPolyline, polylineLength, distToPolyline } from './geo.js';
 import { Batch, FineBatch } from './mesh.js';
 import { rng } from './geo.js';
 import { C } from './surface.js';
@@ -32,13 +42,20 @@ function offsetLine(points, d) {
 // Returns a function that paints the ground of the whole area onto a canvas (called once per tile).
 export function groundPainter(scene, preset, surface) {
   const drawApproach=approachPainter();
+  const attractions=surface.parkContext=parkContext(scene.osm,scene.parkPolygons,scene.pois);
   // The ring around the building and the older connectors to a road
   // can also be hardscape. Index once, even if several tiles draw them.
   const hard=preset.architecturalDetail?new Grid(scene.size,Math.max(.36,scene.size/2048)):null;
   const hardIndexed=new WeakSet();
-  if(hard)surface.hardAt=(x,z)=>hard.at(x,z)!==0||sites.parkAt(x,z)||surface.approachAt?.(x,z)||
-    paved.has(Math.floor((x+half)/4)+Math.ceil(scene.size/4)*Math.floor((z+half)/4));
+  if(hard)surface.hardAt=(x,z)=>hard.at(x,z)!==0||surface.parkGarden?.sealed(x,z)||sites.parkAt(x,z)||surface.approachAt?.(x,z)||
+    (surface.grid.at(x,z)===C.LOT && paved.has(Math.floor((x+half)/4)+Math.ceil(scene.size/4)*Math.floor((z+half)/4)));
   const G = preset.ground, half = scene.size / 2;
+  const hints=preset.architecturalDetail && pavementHints(scene);
+  if(hints){
+    surface.taitoPaving=[...hints.values()].reduce((n,a)=>n+a.length,0);
+    if(!scene.credits?.some(c=>c.text?.includes('UC25-16-01')))scene.credits=[...(scene.credits||[]),
+      {text:'PLATEAU UC25-16-01 · 台東区 2025 / FORUM8 舗装加工',link:'https://www.geospatial.jp/ckan/dataset/plateau-13106-taito-ku-2025'}];
+  }
   const patterns = {};
   const pattern = (ctx, kind, base, tile) => {
     const key = kind + base;
@@ -50,6 +67,7 @@ export function groundPainter(scene, preset, surface) {
   };
   const trace = (ctx, points) => { ctx.beginPath(); points.forEach(([x, z], i) => (i ? ctx.lineTo(x, z) : ctx.moveTo(x, z))); };
   const stroke = (ctx, points, width, style, dash) => { trace(ctx, points); ctx.lineWidth = width; ctx.strokeStyle = style; ctx.setLineDash(dash || []); ctx.stroke(); };
+  const paintShore = preset.architecturalDetail ? shorePainter(scene,stroke) : null;
   const fillRings = (ctx, rings, style) => {
     ctx.beginPath();
     for (const ring of rings) { ring.forEach(([x, z], i) => (i ? ctx.lineTo(x, z) : ctx.moveTo(x, z))); ctx.closePath(); }
@@ -125,7 +143,7 @@ export function groundPainter(scene, preset, surface) {
     for (const [x, z, dx, dz, dist] of walkPolyline(r.points, 24, 12)) for (const side of [-1, 1]) {
       const hsh = Math.abs(Math.round(x * 3.1 + z * 7.7 + side * 5)) % 10; if (!scene.groundHints && hsh > 3) continue;
       const along = 7.5 + (hsh % 2) * 2.5, deep = 6.2, off = r.width / 2 + (r.sidewalk || 0) + 0.4, nx = -dz * side, nz = dx * side, cx = x + nx * (off + deep / 2), cz = z + nz * (off + deep / 2);
-      if(sites.parking.some(q=>Math.hypot(q.cx-cx,q.cz-cz)<q.long*.71+6)||surface.forecourtAt(cx,cz)||cyclePoints.some(p=>Math.hypot(p.x-cx,p.z-cz)<6.5))continue;
+      if(attractions.contains(cx,cz) || sites.parking.some(q=>Math.hypot(q.cx-cx,q.cz-cz)<q.long*.71+6)||surface.forecourtAt(cx,cz)||cyclePoints.some(p=>Math.hypot(p.x-cx,p.z-cz)<6.5))continue;
       const candidates=new Set();
       for(const u of [-3,0,3]) for(const v of [-2,0,2]) candidates.add(cellAt(cx+dx*u+nx*v,cz+dz*u+nz*v));
       const hits=[...candidates].filter(id=>paved.has(id)).length;
@@ -153,6 +171,69 @@ export function groundPainter(scene, preset, surface) {
   const order = kind => preset.roads[kind].order;
   const kinds = [...new Set(scene.roads.map(r => r.kind))].sort((a, b) => order(a) - order(b));
 
+  // Build one continuous world-space wash. Adjacent near and far tiles
+  // sample the same colours; do not infer a parking lot or add obstacles.
+  const density=urbanField(scene);
+  let aggregate=null;
+  if(preset.architecturalDetail){
+    const size=Math.ceil(scene.size/8);
+    aggregate=document.createElement('canvas');
+    aggregate.width=aggregate.height=size;
+    const paint=aggregate.getContext('2d'),image=paint.createImageData(size,size);
+    for(let j=0;j<size;j++)for(let i=0;i<size;i++){
+      const u=density((i+.5)*scene.size/size-half,(j+.5)*scene.size/size-half);
+      const k=4*(j*size+i), grain=lotRnd(i,j,193)*18;
+      image.data[k]=64+grain;image.data[k+1]=66+grain;image.data[k+2]=66+grain;
+      image.data[k+3]=Math.max(0,u-.12)*146;
+    }
+    paint.putImageData(image,0,0);
+  }
+  const greenAreas=scene.areas.filter(a=>['wood','grass','sand','farm','cemetery','play'].includes(a.kind));
+  function urbanFootway(road){
+    if(road.surface || road.bridge || road.layer || road.pathClass!=='footway' || road.points.length<2)return false;
+    for(let i=1;i<road.points.length;i++){
+      const [x,z]=road.points[i-1],[u,v]=road.points[i];
+      const length=Math.hypot(x-u,z-v),steps=Math.max(1,Math.ceil(length/4));
+      let prev=surface.heightAt(x,z);
+      for(let j=i===1?0:1;j<=steps;j++){
+        const a=x+(u-x)*j/steps,b=z+(v-z)*j/steps,h=surface.heightAt(a,b);
+        if(density(a,b)<=.68 || Math.abs(h-prev)>.08*length/steps ||
+           greenAreas.some(area=>pointInPolygon(a,b,area.rings)))return false;
+        prev=h;
+      }
+    }
+    return true;
+  }
+  const pathMaterials=new Map();
+  if(preset.architecturalDetail)for(const road of scene.roads){
+    if(!['footpath','promenade'].includes(road.kind))continue;
+    const p=road.points[Math.floor(road.points.length/2)];
+    const finish=pathFinish(road,attractions.nearStation(...p));
+    if(finish)pathMaterials.set(road,finish);
+    else if(hints && hints.get(road)?.some(a=>a[0]===0))pathMaterials.set(road,'paving');
+    // Unspecified urban footways only. Do not overwrite the GIS surface,
+    // inferred trail beds on slopes, or paths in mapped green space.
+    else if(urbanFootway(road))pathMaterials.set(road,'paving');
+  }
+  let blocks=[];
+  if(hard)surface.planRestAreas=()=>{
+    if(preset.conditions?.weather!=='snow'){
+      blocks=openBlocks(scene,surface,pathMaterials,density,(x,z)=>green.has(cellAt(x,z))||paved.has(cellAt(x,z))||attractions.contains(x,z));
+      surface.plantingPlots=blocks.filter(p=>p.kind===2);
+      surface.inferredPlots={court:0,green:0};
+      for(const p of blocks){
+        if(p.edge)fillPolygon(hard,[p.edge],1);
+        else fillPolygon(hard,[p.ring],1);
+        surface.inferredPlots[p.kind===1?'court':'green']++;
+      }
+    }
+    surface.restAreas=restAreas(scene,surface,pathMaterials,density);
+    for(const {x,z,dx,dz,side} of surface.restAreas){
+      const corners=[[-3.7,-3.55],[3.7,-3.55],[3.7,1.95],[-3.7,1.95]];
+      fillPolygon(hard,[corners.map(([u,v])=>[x+dx*u-side*dz*v,z+dz*u+side*dx*v])],1);
+    }
+  };
+  if(preset.architecturalDetail)surface.trailBed=trailBed(scene,preset,pathMaterials);
   // Index the geometry once. Keep a margin for approach paths, mitered
   // corners, rail ballast and offset kerbs along the nearest roads.
   function indexed(items,points,margin){
@@ -176,15 +257,24 @@ export function groundPainter(scene, preset, surface) {
   // detail tile must not append duplicates to the simulation export.
   const roadSamples=new Map();
   surface.drains=[];
+  const grateFrames=[],framed=new Map();
   scene.roads.forEach((r,index)=>{
     if(preset.roads[r.kind].surface!=='asphalt'||r.bridge)return;
     const samples=walkPolyline(r.points,1);
     roadSamples.set(r,{samples,index});
     for(let i=6;i<samples.length-2;i+=18)for(const side of [-1,1]){
       const [x,z,dx,dz]=samples[i],offset=side*(r.width/2-.2);
-      surface.drains.push([x-dz*offset,z+dx*offset]);
+      const px=x-dz*offset,pz=z+dx*offset;
+      surface.drains.push([px,pz]);
+      if(preset.architecturalDetail && r.sidewalk && !r.tunnel && !r.layer &&
+        !surface.deck.at(px,pz) && !junctions.near(px,pz,1.5) &&
+        surface.classAt(px-dz*side*.65,pz+dx*side*.65)===C.SIDEWALK){
+        grateFrames.push([px,pz,dx,dz]);
+        framed.set(samples[i],(framed.get(samples[i])||0)|(side<0?1:2));
+      }
     }
   });
+  surface.grateFrames=grateFrames;
   function pavingPaths(samples,w,index){
     const off=(p,o)=>[p[0]-p[3]*o,p[1]+p[2]*o];
     const tracePath=(path,pts)=>pts.forEach(([x,z],i)=>i?path.lineTo(x,z):path.moveTo(x,z));
@@ -224,7 +314,14 @@ export function groundPainter(scene, preset, surface) {
     const lengthOf = i => { if (!roadLength.has(i)) roadLength.set(i, polylineLength(scene.roads[i].points)); return roadLength.get(i); };
     const apart = (a, b) => { let best = Infinity; for (let i = 0; i <= 6; i++) for (let j = 0; j <= 6; j++) best = Math.min(best, Math.hypot(a[0] + (a[2] - a[0]) * i / 6 - b[0] - (b[2] - b[0]) * j / 6, a[1] + (a[3] - a[1]) * i / 6 - b[1] - (b[3] - b[1]) * j / 6)); return best; };
     const mapped=mappedCrossings(scene,surface);
+    // Preserve each complete surveyed axis across the joined apron, including
+    // the edge crossings that otherwise get clipped to a single road arm.
+    if(surface.apron)for(const [a,b] of surface.apron.axes){
+      const band=[...a,...b];
+      placed.push(band);markings.push({band,mapped:true});
+    }
     for(const band of mapped.bands){
+      if(surface.apron&&placed.slice(0,5).some(q=>apart(q,band)<3.6))continue;
       if(placed.some(q=>apart(q,band)<1.6))continue;
       placed.push(band);markings.push({band,mapped:true});
     }
@@ -241,6 +338,7 @@ export function groundPainter(scene, preset, surface) {
         const d = node.carriage / 2 + 2.4, x = node.x + end.dir[0] * d, z = node.z + end.dir[1] * d, w = end.width / 2 - 0.35;
         const s2 = d + 2.4, band = [x - end.dir[1] * w, z + end.dir[0] * w, x + end.dir[1] * w, z - end.dir[0] * w];
         if (!end.through && lengthOf(end.road) < s2 + 2) continue;                                           // the road is too short to hold it
+        if(surface.apron&&placed.slice(0,5).some(q=>apart(q,band)<7))continue;
         if (distToPolyline(x, z, scene.roads[end.road].points) > 0.8) continue;                              // the road bends away before the crossing
         if (junctions.list.some(o => o !== node && Math.hypot(o.x - x, o.z - z) < o.carriage / 2 + 3.4)) continue;   // it would lie in the next junction
         // Where two carriageways run side by side (a divided road is mapped as two one-way roads), the crossing goes on across both, kerb to kerb:
@@ -268,7 +366,12 @@ export function groundPainter(scene, preset, surface) {
     const scale = pixels / span;
     ctx.setTransform(scale, 0, 0, scale, -x0 * scale, -z0 * scale);
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    ctx.fillStyle = pattern(ctx, 'lot', G.lot, 6); ctx.fillRect(-half, -half, scene.size, scene.size);
+    ctx.fillStyle = pattern(ctx, 'lot', preset.architecturalDetail ? mixHex(G.lot, '#514d42', .39) : G.lot, 6); ctx.fillRect(-half, -half, scene.size, scene.size);
+    // The density mask covers only the base coat. Explicit land uses,
+    // pavement and water are painted over it at the normal resolution.
+    if(aggregate){
+      ctx.drawImage(aggregate,-half,-half,scene.size,scene.size);
+    }
     // Land the map says nothing about. One flat colour with a few weeds read as desert, and in the real towns people try first most of the ground is
     // this. It is now rough open ground: broad drifts of low weeds over earth, smaller thick patches, bare worn soil, and fine specks close by.
     // (lotWeeds() below answers "how weedy is it here" for the same drifts, so the blades that grow near the player stand on the green.)
@@ -278,8 +381,8 @@ export function groundPainter(scene, preset, surface) {
         ctx.save(); ctx.translate(cx, cz); ctx.rotate(turn); ctx.scale(rx, ry); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, 6.2832); ctx.fill(); ctx.restore(); };
       const each = (cell, pad, fn) => { for (let j = Math.floor((z0 - pad) / cell); j <= Math.floor((z0 + span + pad) / cell); j++) for (let i = Math.floor((x0 - pad) / cell); i <= Math.floor((x0 + span + pad) / cell); i++) fn(i, j); };
       // (each drift is laid in three rings of the blade-flecked grass picture, thinning outwards, so that close by it is turf and not a green wash)
-      const turf = pattern(ctx, 'grass', weed, 5), earth = pattern(ctx, 'lot', soil, 4);
-      const gravel = pattern(ctx, 'lot', mixHex(G.lot, '#8f8b84', 0.6), 0.9), urban = urbanField(scene);
+      const turf = pattern(ctx, 'grass', weed, 5), earth = pattern(ctx, 'soil', soil, 4);
+      const gravel = pattern(ctx, 'gravel', mixHex(G.lot, '#8f8b84', 0.6), 0.9), urban = urbanField(scene);
       for (const b of lotBlobs(x0 - 20, z0 - 20, span + 40, urban)) { ctx.fillStyle = b.gravel ? gravel : b.soil ? earth : turf;
         for (const [f, al] of [[1, 0.34], [0.84, 0.45], [0.66, 0.6]]) { ctx.globalAlpha = Math.min(1, b.alpha * al * 1.5); ctx.beginPath(); ctx.ellipse(b.x, b.z, b.r * f, b.r * b.squash * f, b.turn, 0, 6.2832); ctx.fill(); } }
       ctx.globalAlpha = 1;
@@ -288,7 +391,7 @@ export function groundPainter(scene, preset, surface) {
       { const cellS = 5, steep = (x, z) => Math.hypot(surface.heightAt(x + 3, z) - surface.heightAt(x - 3, z), surface.heightAt(x, z + 3) - surface.heightAt(x, z - 3)) / 6;
         ctx.fillStyle = turf;
         each(cellS, 6, (i, j) => { const x = (i + 0.5) * cellS, z = (j + 0.5) * cellS; if (Math.abs(x) > half || Math.abs(z) > half) return; const sl = steep(x, z); if (sl < 0.16) return; const town = urban(x, z); if (town > 0.8) return;   /* in the middle of a town a slope between roads is paved or walled, not overgrown (the bus bays in front of Hachioji station were striped with turf) */
-          const al = Math.min(1, (sl - 0.16) / 0.14) * (1 - town * 0.8), r = cellS * (0.8 + lotRnd(i, j, 71) * 0.35), ox = (lotRnd(i, j, 72) - 0.5) * 2, oz = (lotRnd(i, j, 73) - 0.5) * 2;
+          const al = Math.min(1, (sl - 0.16) / 0.14) * (1 - town * (preset.architecturalDetail ? 0.38 : 0.8)), r = cellS * (0.8 + lotRnd(i, j, 71) * 0.35), ox = (lotRnd(i, j, 72) - 0.5) * 2, oz = (lotRnd(i, j, 73) - 0.5) * 2;
           for (const [f, k] of [[1, 0.4], [0.75, 0.6], [0.5, 0.85]]) { ctx.globalAlpha = al * k; ctx.beginPath(); ctx.ellipse(x + ox, z + oz, r * f, r * f * (0.7 + lotRnd(i, j, 74) * 0.3), lotRnd(i, j, 75) * 3.14, 0, 6.2832); ctx.fill(); } });
         ctx.globalAlpha = 1; }
       yield;
@@ -300,11 +403,51 @@ export function groundPainter(scene, preset, surface) {
         }
       }
     }
+    for(const p of blocks){
+      if(Math.abs(p.cx-x0-span/2)>span/2+p.range||Math.abs(p.cz-z0-span/2)>span/2+p.range)continue;
+      const planted=p.kind===2;
+      const fill=planted?pattern(ctx,'grass',mixHex(G.grass,'#445831',.43+(p.seed%4)*.05),5):
+        pattern(ctx,'paving',mixHex(G.sidewalk,'#706c62',.27),3.6);
+      ctx.save();
+      if(p.edge)fillRings(ctx,[p.edge],pattern(ctx,'paving',mixHex(G.sidewalk,'#8f8b80',.32),2.4));
+      fillRings(ctx,[p.ring],fill);
+      trace(ctx,p.ring);ctx.closePath();ctx.lineJoin='round';
+      ctx.strokeStyle='rgba(60,55,42,.37)';ctx.lineWidth=.26;ctx.stroke();
+      ctx.strokeStyle='#b2aa98';ctx.lineWidth=.15;ctx.stroke();
+      if(planted){
+        // Compact soil and a narrow contact band along the walk only.
+        trace(ctx,p.ring.slice(0,p.ring.length/2));
+        ctx.strokeStyle='rgba(79,62,36,.24)';ctx.lineWidth=.48;ctx.stroke();
+        ctx.strokeStyle='rgba(45,38,26,.49)';ctx.lineWidth=.24;ctx.stroke();
+      }
+      ctx.restore();
+    }
+    surface.parkGarden?.paint(ctx,pattern,mixHex(G.grass,'#38503a',.44));
+    surface.bank?.paint(ctx,preset);
     if(strips.length){
       ctx.fillStyle=pattern(ctx,'paving',G.plaza||G.sidewalk,2.4);
       ctx.beginPath();
       for(const [x,z,w] of strips)if(x+w>=x0&&z+.5>=z0&&x<=x0+span&&z<=z0+span)ctx.rect(x,z,w,.5);
       ctx.fill();
+    }
+    for(const {x,z,rot,side,green,rank} of surface.restAreas||[]){
+      if(Math.abs(x-x0-span/2)>span/2+10||Math.abs(z-z0-span/2)>span/2+10)continue;
+      ctx.save();ctx.translate(x,z);ctx.rotate(-rot);ctx.scale(1,side);
+      if(green){
+        ctx.fillStyle=pattern(ctx,'grass',mixHex(G.grass,'#576538',.45),4);
+        for(let j=0;j<7;j++){
+          const u=(j-3)*1.34;
+          ctx.globalAlpha=.78;
+          ctx.beginPath();ctx.ellipse(u,3.87,1.95,1.88+((rank>>>(j*4))&7)*.055,0,0,Math.PI*2);ctx.fill();
+        }
+        ctx.globalAlpha=1;
+      }
+      ctx.fillStyle='#8d897e';ctx.fillRect(-3.7,-3.55,7.4,5.5);
+      ctx.fillStyle=pattern(ctx,'paving',G.plaza||G.sidewalk,2.4);
+      ctx.fillRect(-3.55,-3.55,7.1,5.33);
+      ctx.fillStyle='rgba(60,52,40,.17)';
+      for(const d of [.55,.29,.12])ctx.fillRect(-2.2-d,-.82-d,4.4+2*d,1.64+2*d);
+      ctx.restore();
     }
     for(const court of surface.courts||[])paintCourt(ctx,court);
     const areaStyle = { grass: ['grass', G.grass, 5], wood: ['grass', G.wood, 5], sand: ['lot', preset.architecturalDetail ? mixHex(G.sand,'#82684d',.44) : G.sand, 3.7], plaza: ['paving', G.plaza, 2.4], cemetery: ['lot', G.cemetery, 4], play: ['lot', G.play, 6], farm: ['grass', G.farm, 5] };
@@ -318,10 +461,12 @@ export function groundPainter(scene, preset, surface) {
     // (a meadow does not end at a ruled line: its edge is feathered out over the open ground first)
     for (const a of scene.areas) { if (!['grass', 'wood', 'farm'].includes(a.kind)) continue; const n = parseInt((areaStyle[a.kind][1] || G.grass).slice(1), 16);
       for (const [w, al] of [[5, 0.22], [2.6, 0.3], [1.1, 0.4]]) { ctx.beginPath(); for (const ring of a.rings) { ring.forEach(([x, z], i) => (i ? ctx.lineTo(x, z) : ctx.moveTo(x, z))); ctx.closePath(); } ctx.lineWidth = w; ctx.setLineDash([]); ctx.strokeStyle = `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${al})`; ctx.stroke(); } }
-    for (const a of scene.areas) { const s = a.finish === 'gravel' ? ['lot', G.gravel || '#c9c3b2', 3] : areaStyle[a.kind]; if (s) fillRings(ctx, a.rings, pattern(ctx, ...s)); }   // (a court of raked gravel is paved ground with another face)
+    for (const a of scene.areas) { const s = a.finish === 'gravel' ? ['gravel', G.gravel || '#c9c3b2', 3] : areaStyle[a.kind]; if (s) fillRings(ctx, a.rings, pattern(ctx, ...s));
+      surface.gardenCourt?.paint(ctx,pattern,a,x0,z0,span);
+    }   // (a court of raked gravel is paved ground with another face)
     // water's edge becomes a grassy bank (roads and the riverbed paint over it later)
     const bank = pattern(ctx, 'grass', G.grass, 5);
-    for (const w of scene.water) if (w.kind !== 'ocean') for (const ringPts of w.rings) stroke(ctx, [...ringPts, ringPts[0]], 13, bank);   // the sea meets sand or ground directly
+    for (const w of scene.water) if (w.kind !== 'ocean' && !Number.isFinite(surface.formalPools?.get(w)?.level)) for (const ringPts of w.rings) stroke(ctx, [...ringPts, ringPts[0]], 13, bank);   // the sea meets sand or ground directly
     for (const st of scene.streams) stroke(ctx, st.points, st.width + 7, bank);
     // revetment: a stone band along the water's edge
     const stone = pattern(ctx, 'paving', G.revetment || '#b3aea2', 1.3);
@@ -329,43 +474,12 @@ export function groundPainter(scene, preset, surface) {
     // beaches. Keep the old stone revetment along inland banks.
     for (const w of scene.water) {
       if(w.kind!=='ocean'||!preset.architecturalDetail){
-        for (const ring of w.rings) stroke(ctx,[...ring,ring[0]],2.6,stone);
+        const coping=surface.formalPools?.get(w);
+        const width=coping?.jet===0&&Number.isFinite(coping.level)?1.044:2.6;
+        for (const ring of w.rings) stroke(ctx,[...ring,ring[0]],width,stone);
         continue;
       }
-      for(const a of scene.areas)if(a.kind==='sand'){
-        ctx.save();ctx.beginPath();
-        for(const ring of a.rings){
-          ring.forEach(([x,z],i)=>i?ctx.lineTo(x,z):ctx.moveTo(x,z));ctx.closePath();
-        }
-        ctx.clip('evenodd');
-        // Wind-driven patches in a stable metre grid. This is shared by
-        // the base canvas and the moving close-up textures.
-        const sandStain=rng(468);
-        const count=Math.min(26000,Math.round(scene.size*scene.size*.084));
-        for(let k=0;k<count;k++){
-          const x=(sandStain()-.5)*scene.size,z=(sandStain()-.5)*scene.size;
-          const width=.16+sandStain()*4.4,depth=.013+sandStain()*.37;
-          const tone=sandStain(),turn=sandStain()*.46-.17;
-          if(x<x0-6||x>x0+span+6||z<z0-6||z>z0+span+6)continue;
-          ctx.fillStyle=tone>.64?'#e4d4b4':'#544736';
-          ctx.globalAlpha=.043+.04*tone;
-          ctx.beginPath();ctx.ellipse(x,z,width,depth,turn,0,Math.PI*2);ctx.fill();
-        }
-        for(const ring of w.rings){
-          const coast=[...ring,ring[0]];
-          for(const [width,opacity] of [[17,.085],[10,.135],[6,.20],[3,.24]]){
-            ctx.globalAlpha=opacity;
-            stroke(ctx,coast,width,'#473e35');
-          }
-          const roll=rng(213);
-          for(const [x,z,dx,dz] of walkPolyline(coast,.27)){
-            const d=(roll()-.5)*11;
-            ctx.globalAlpha=.075+.24*roll();ctx.fillStyle=roll()>.31?'#564637':'#fff6dc';
-            ctx.beginPath();ctx.ellipse(x-dz*d,z+dx*d,.023+.09*roll(),.014+.025*roll(),Math.atan2(dz,dx),0,Math.PI*2);ctx.fill();
-          }
-        }
-        ctx.restore();
-      }
+      if(paintShore)yield* paintShore(ctx,w,x0,z0,span,scale);
     }
     for (const st of scene.streams) stroke(ctx, st.points, st.width + 1.6, stone);
     yield;
@@ -374,7 +488,7 @@ export function groundPainter(scene, preset, surface) {
     const paved = pattern(ctx, 'paving', G.sidewalk, 1.6);
     ctx.lineJoin = 'round';
     // (round a building the ground is kept: no drift of weeds runs up to the wall or shows through a forecourt)
-    { const bare = pattern(ctx, 'lot', G.lot, 6); for (const b of nearby) if (!b.style?.hide && !surface.courtBuildings?.has(b)) for (const ring of b.rings) stroke(ctx, [...ring, ring[0]], 9.5, bare); }
+    { const bare = pattern(ctx, 'lot', preset.architecturalDetail ? mixHex(G.lot, '#514d42', .39) : G.lot, 6); for (const b of nearby) if (!b.inPark && !b.style?.hide && !surface.courtBuildings?.has(b)) for (const ring of b.rings) stroke(ctx, [...ring, ring[0]], 9.5, bare); }
     // Lawns and beds are washes of colour that spread a little past the plot; forecourts of concrete, gravel and tiles are solid. The washes go
     // down first and the solid ones over them, so that a neighbour's lawn does not tint a tiled forecourt green (it did, in close-built streets).
     for (const pass of [0, 1]) for (const b of nearby) {
@@ -396,7 +510,7 @@ export function groundPainter(scene, preset, surface) {
         ctx.lineJoin = h % 3 ? 'miter' : 'round';
         if (h < 34) { const al = 0.34 + (h % 5) * 0.07, g = ['104,150,78', '126,158,84', '88,138,74', '142,160,96'][h % 4]; stroke(ctx, loop, w + 3, `rgba(${g},${(al * 0.5).toFixed(2)})`); stroke(ctx, loop, w, `rgba(${g},${al.toFixed(2)})`); }
         else if (h < 56) stroke(ctx, loop, w, pattern(ctx, 'lot', ['#b9b6ae', '#aeaaa0', '#c2bfb6'][h % 3], 2.2));                 // concrete
-        else if (h < 70) stroke(ctx, loop, w, pattern(ctx, 'lot', ['#9a948a', '#a8a093'][h % 2], 0.9));                             // gravel
+        else if (h < 70) stroke(ctx, loop, w, pattern(ctx, 'gravel', ['#9a948a', '#a8a093'][h % 2], 0.9));                             // gravel
         else if (h < 86) { stroke(ctx, loop, w, ['rgba(122,100,76,0.55)', 'rgba(138,116,88,0.5)'][h % 2]); stroke(ctx, loop, w * 0.45, 'rgba(96,140,72,0.45)'); }   // soil with planting near the wall
         else stroke(ctx, loop, w, pattern(ctx, 'paving', ['#b7a48f', '#a9a8a2', '#c0b29c'][h % 3], 1.1));                            // tiles
         ctx.lineJoin = 'round';
@@ -440,7 +554,7 @@ export function groundPainter(scene, preset, surface) {
     for (const q of surface.parkings) {                                                               // parking lots
       const P2 = (u, v) => [q.x0 + q.dx * u + q.nx * v, q.z0 + q.dz * u + q.nz * v], h = q.along / 2;
       ctx.beginPath(); for (const [u, v] of [[-h, -0.4], [h, -0.4], [h, q.deep], [-h, q.deep]]) { const [px, pz] = P2(u, v); ctx.lineTo(px, pz); } ctx.closePath();
-      if(!q.mapped){ctx.fillStyle = q.gravel ? pattern(ctx, 'lot', '#a39d90', 3) : pattern(ctx, 'asphalt', '#6f7275', 5); ctx.fill();}
+      if(!q.mapped){ctx.fillStyle = q.gravel ? pattern(ctx, 'gravel', '#a39d90', 3) : pattern(ctx, 'asphalt', '#6f7275', 5); ctx.fill();}
       ctx.lineCap = 'butt';
       if (!q.gravel) for (let u = -h; u <= h + 0.01; u += 2.5) stroke(ctx, [P2(u, 0.5), P2(u, 5.4)], 0.12, G.line);
       for (let u = -h + 1.25; u < h; u += 2.5) stroke(ctx, [P2(u - 0.75, 5.2), P2(u + 0.75, 5.2)], 0.22, q.gravel ? '#d8d5cb' : '#c9c7bf');   // wheel stops
@@ -451,6 +565,17 @@ export function groundPainter(scene, preset, surface) {
     // sidewalks (with kerbs)
     for (const r of roads) if (r.sidewalk) stroke(ctx, r.points, r.width + r.sidewalk * 2 + 0.35, G.curb);
     for (const r of roads) if (r.sidewalk) stroke(ctx, r.points, r.width + r.sidewalk * 2, pattern(ctx, 'paving', G.sidewalk, 1.6));
+    if(hints){
+      ctx.save();ctx.lineCap='butt';ctx.globalAlpha=.78;
+      for(const r of roads)for(const [side,id] of hints.get(r)||[]){
+        if(!side)continue;
+        const [tone,tile]=finishes[id];
+        ctx.save();
+        stroke(ctx,offsetLine(r.points,side*(r.width+r.sidewalk)*.5),r.sidewalk-.18,pattern(ctx,'paving',tone,tile));
+        ctx.restore();
+      }
+      ctx.restore();
+    }
     for (const r of roads) { const w = r.width;
       if (r.sidewalk >= 2.5) for (const side of [-1, 1]) { ctx.lineCap = 'butt'; stroke(ctx, offsetLine(r.points, side * (w / 2 + r.sidewalk * 0.45)), 0.3, 'rgba(226,196,66,0.85)'); stroke(ctx, offsetLine(r.points, side * (w / 2 + r.sidewalk * 0.45)), 0.3, 'rgba(120,100,20,0.25)', [0.06, 0.24]); }
     }
@@ -465,12 +590,28 @@ export function groundPainter(scene, preset, surface) {
         : style.surface === 'steps' ? pattern(ctx, 'steps', G.paving, 2.4) : style.surface === 'rail' ? pattern(ctx, 'asphalt', G.ballast || '#8d877c', 2.2) : pattern(ctx, 'lot', G.footpath, 4);
       if (style.surface === 'rail') for (const r of list) stroke(ctx, r.points, r.width + 1.2, 'rgba(110,104,94,0.55)');   // gravel shoulder
       if (style.surface === 'asphalt' && !style.sidewalk) for (const r of list) stroke(ctx, r.points, r.width + 0.3, 'rgba(60,60,58,0.35)');
-      for (const r of list) stroke(ctx, r.points, r.width, surfaceStyle);
+      for (const r of list){
+        const mat=pathMaterials.get(r);
+        const hint=hints && hints.get(r)?.find(a=>a[0]===0);
+        if(hint && (!mat||mat==='paving')){
+          const [tone,tile]=finishes[hint[1]];
+          if(style.surface!=='paving')stroke(ctx,r.points,r.width+.15,'#736d65');
+          stroke(ctx,r.points,r.width,pattern(ctx,'paving',tone,tile));
+        }else if(mat==='paving' && style.surface!=='paving'){
+          stroke(ctx,r.points,r.width+.15,'#736d65');
+          stroke(ctx,r.points,r.width,pattern(ctx,'paving',G.paving,1.45));
+        }else if(mat==='asphalt')stroke(ctx,r.points,r.width,pattern(ctx,'asphalt',G.asphalt,4.2));
+        else if(mat==='earth')stroke(ctx,r.points,r.width,pattern(ctx,'soil',G.footpath,3.4));
+        else stroke(ctx, r.points, r.width, surfaceStyle);
+      }
       // A path of earth is not one even colour: the edges stay damp and dark, the middle is trodden pale and hard, and there are darker patches
       // where water stands after rain.
-      if (!['asphalt', 'paving', 'steps', 'rail'].includes(style.surface)) for (const r of list) { ctx.lineCap = 'butt';
+      if (!['asphalt', 'paving', 'steps', 'rail'].includes(style.surface)) for (const r of list) {
+        if(pathMaterials.has(r) && pathMaterials.get(r)!=='earth')continue;
+        ctx.lineCap = 'butt';
         stroke(ctx, r.points, r.width, 'rgba(72,58,40,0.20)'); stroke(ctx, r.points, r.width * 0.62, 'rgba(236,222,196,0.30)'); stroke(ctx, r.points, r.width * 0.3, 'rgba(250,240,220,0.16)');
         ctx.lineCap = 'round'; stroke(ctx, r.points, r.width * 0.42, 'rgba(70,56,40,0.09)', [0.01, 4.3, 0.01, 6.9]); stroke(ctx, r.points, r.width * 0.26, 'rgba(60,50,38,0.08)', [0.01, 2.9, 0.01, 8.3]); }   // soft round patches, never bars
+      if(kind==='footpath')surface.parkGarden?.finish(ctx,list,pattern);
       if (style.edgeLine) {
         for (const r of list) stroke(ctx, r.points, r.width - 0.7, G.line);
         for (const r of list) stroke(ctx, r.points, r.width - 1.15, surfaceStyle);
@@ -486,7 +627,7 @@ export function groundPainter(scene, preset, surface) {
       if (style.center === 'yellow') {
         stroke(ctx, r.points, 0.28, G.lineYellow);
         for (const side of [-1, 1]) {
-          stroke(ctx, offsetLine(r.points, side * r.width / 4), 0.2, G.line, [4, 5]);
+          if(!r.widthSource || r.width>=10.8)stroke(ctx, offsetLine(r.points, side * r.width / 4), 0.2, G.line, [4, 5]);
           stroke(ctx, offsetLine(r.points, side * (r.width / 2 - 0.35)), 0.2, G.line);
         }
       }
@@ -500,6 +641,7 @@ export function groundPainter(scene, preset, surface) {
       ctx.beginPath(); ctx.arc(node.x, node.z, node.carriage / 2 - 0.25, 0, Math.PI * 2); ctx.fillStyle = asphalt; ctx.fill();
     }
     yield;
+    for(const paint of surface.deckFloors||[])paint(ctx,pattern,x0,z0,span);
     // Road surface detail: patches, cracks, manholes, gutters and drain grates, tactile paving on sidewalks
     let paintedRoads=0;
     for(const r of roads){
@@ -561,7 +703,28 @@ export function groundPainter(scene, preset, surface) {
       }
       for (let i = 6; i < samples.length - 2; i += 18) for (const side of [-1, 1]) {                                                   // drain grate
         const [x, z, dx, dz] = samples[i], o = side * (w / 2 - 0.2);
-        ctx.save(); ctx.translate(x - dz * o, z + dx * o); ctx.rotate(Math.atan2(dz, dx)); ctx.fillStyle = '#4a4946'; ctx.fillRect(-0.3, -0.18, 0.6, 0.36);
+        ctx.save(); ctx.translate(x - dz * o, z + dx * o); ctx.rotate(Math.atan2(dz, dx));
+        if((framed.get(samples[i]) & (side<0?1:2)) && preset.conditions?.weather!=='snow'){
+          // Saw cut, repair mortar and sediment at the uphill inlet.
+          const cx=x-dz*o,cz=z+dx*o;
+          const grade=surface.heightAt(cx+dx,cz+dz)-surface.heightAt(cx-dx,cz-dz);
+          const k=(roadIndex*13+i+(side+1)*3)%11;
+          ctx.save();ctx.scale(grade<0?-1:1,side);
+          if(k%3!==1){
+            ctx.fillStyle='rgba(40,37,33,.56)';
+            ctx.fillRect(-.42,-.28,.92,.47);
+            ctx.fillStyle=k%2?'#77746d':'#676560';
+            ctx.fillRect(-.397,-.252,.87,.438);
+          }
+          const reach=.62+k*.084+Math.min(.45,Math.abs(grade)*2);
+          const line=ctx.createLinearGradient(.17,0,reach,0);
+          line.addColorStop(0,'rgba(52,43,31,.46)');line.addColorStop(1,'rgba(73,58,37,0)');
+          ctx.fillStyle=line;ctx.fillRect(.23,-.075,reach,.25);
+          ctx.fillStyle='rgba(53,42,29,.52)';
+          for(let j=0;j<11;j++)ctx.fillRect(.32+reach*((j*31+k)%43)/54,.135-.18*((j*17+k)%23)/23,.018+.009*(j%4),.021);
+          ctx.restore();
+        }
+        ctx.fillStyle = '#4a4946'; ctx.fillRect(-0.3, -0.18, 0.6, 0.36);
         ctx.fillStyle = 'rgba(0,0,0,0.5)'; for (let k = -2; k <= 2; k++) ctx.fillRect(k * 0.11 - 0.025, -0.14, 0.05, 0.28); ctx.restore();
       }
     }
@@ -569,6 +732,7 @@ export function groundPainter(scene, preset, surface) {
     ctx.lineCap = 'butt';
     yield;
     if(surface.stationSquare?.ready)paintStation(ctx,surface.stationSquare,x0,z0,span);
+    if(surface.entryPaving)paintEntry(ctx,surface,x0,z0,span);
     // Lane arrows are inferred only where the source gives a direction.
     for(const r of roads){
       if(!r.busOnly||!r.busDirection||r.bridge)continue;
@@ -585,13 +749,34 @@ export function groundPainter(scene, preset, surface) {
       ctx.font='bold 1.0px sans-serif';ctx.textAlign='center';
       ctx.fillText('BUS',0,2.25,2.7);ctx.restore();
     }
+    if(surface.apron){
+      ctx.save();ctx.fillStyle=asphalt;ctx.beginPath();
+      for(const [x,z] of surface.apron.ring)ctx.lineTo(x,z);
+      ctx.closePath();ctx.fill();ctx.restore();
+    }
+    // Draw in metres in the ground texture, leaving the 5.8 m zebra clear.
+    for(const [[x,z],[u,v]] of surface.apron?.approaches||[]){
+      const L=Math.hypot(u-x,v-z);
+      const point=(t,d)=>[x+(u-x)*t+(v-z)*d/L,z+(v-z)*t-(u-x)*d/L];
+      const edge=(t,d)=>point(.5+(t-.5)*(1-.54*Math.max(0,d-3.65)/10.35),d);
+      ctx.save();ctx.lineCap='butt';ctx.setLineDash([]);
+      stroke(ctx,[edge(.52,4.7),edge(.96,4.7)],.43,G.line);
+      for(const t of [.25,.5,.75]){
+        const start=t===.75?5.14:3.59;
+        stroke(ctx,[edge(t,start),edge(t,12.8)],t===.5?.17:.13,G.line,t===.5?[]:[2.2,1.65]);
+      }
+      ctx.restore();
+    }
     // Geometry and conflicts are invariant across detail levels.
     for(const {node,end,d,s2,w,band,warning:at,mapped} of crossings){
         if(mapped){
           ctx.lineCap='butt';
           const path=[[band[0],band[1]],[band[2],band[3]]];
-          stroke(ctx,path,2.9,asphalt);
-          stroke(ctx,path,2.9,G.line,[.48,.52]);
+          const axis=surface.apron?.axes.find(([[x,z],[u,v]])=>
+            Math.hypot(x-band[0],z-band[1])+Math.hypot(u-band[2],v-band[3])<3);
+          const width=axis?(axis===surface.apron.axes[4]?6.8:5.8):2.9;
+          stroke(ctx,path,width,asphalt);
+          stroke(ctx,path,width,G.line,[.48,.52]);
           continue;
         }
         ctx.lineCap = 'butt';
@@ -609,9 +794,10 @@ export function groundPainter(scene, preset, surface) {
     // No road is painted under a bridge (so no road picture is left on the bank slope when seen from the side). The bridge deck covers this
     ctx.lineCap = 'butt';
     // (under a deck over land — a footbridge, a station deck — the ground is plain paved ground, not a grassy river bank)
-    { const underDeck = pattern(ctx, 'lot', mixHex(G.lot, '#8f8b84', 0.6), 0.9);
+    { const underDeck = pattern(ctx, 'gravel', mixHex(G.lot, '#8f8b84', 0.6), 0.9);
       for (const b of surface.bridges) if (b.points.length > 2) stroke(ctx, b.points.slice(1, -1).map(p => [p[0], p[1]]), b.width + 0.3, b.deck ? underDeck : bank); }
     ctx.lineCap = 'round';
+    if(surface.stoneApproaches)shadeApproaches(ctx,pattern,surface.stoneApproaches,x0,z0,span,scale);
     // shadow at the foot of buildings (blends the join with the ground)
     for (const b of nearby) if (!b.style?.hide && !(b.minHeight>0)) for (const ring of b.rings) {
       const loop=[...ring,ring[0]];
@@ -625,6 +811,11 @@ export function groundPainter(scene, preset, surface) {
       // Narrow contact band, softer reflected light farther from the wall.
       for(const [width,opacity] of [[4,.035],[2.4,.055],[1.4,.07],[.82,.095],[.49,.13],[.28,.19],[.14,.28],[.078,.34]]){
         stroke(ctx,loop,width,'rgba(27,24,22,'+opacity+')');
+      }
+      if(preset.mood.wet){
+        // Absorbed water stays longest at the masonry/asphalt seam.
+        stroke(ctx,loop,.66,'rgba(39,38,34,.085)');
+        stroke(ctx,loop,.23,'rgba(26,29,31,.14)');
       }
       // Local damp patches along the footing. World-space seeds preserve
       // their positions when a near-ground texture is repainted.
@@ -640,7 +831,7 @@ export function groundPainter(scene, preset, surface) {
           ctx.save();
           ctx.translate(cx,cz);ctx.rotate(Math.atan2(dz,dx));ctx.scale(reach,radius);
           const damp=ctx.createRadialGradient(0,0,0,0,0,1);
-          damp.addColorStop(0,'rgba(52,38,25,.31)');
+          damp.addColorStop(0,preset.mood.wet?'rgba(38,34,31,.48)':'rgba(52,38,25,.31)');
           damp.addColorStop(1,'rgba(52,38,25,0)');
           ctx.fillStyle=damp;ctx.fillRect(-1,-1,2,2);
           ctx.restore();
@@ -668,12 +859,12 @@ function detailTexture() {
   return t;
 }
 // Ground finish: grain, stains (signs of use), drifting cloud shadows, puddles on rainy days
-function addGroundDetail(material, detail, { roadMask, clouds = 0, puddles = 0, near = null, night = 0, reflection = null } = {}) {
+function addGroundDetail(material, detail, { roadMask, clouds = 0, puddles = 0, afterRain = false, near = null, night = 0, reflection = null } = {}) {
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, { uDetail: { value: detail }, uLifeTime: lifeTime, uClouds: { value: clouds }, uPuddles: { value: puddles }, uNightDim: { value: night } });
+    Object.assign(shader.uniforms, { uDetail: { value: detail }, uLifeTime: lifeTime, uClouds: { value: clouds }, uPuddles: { value: puddles }, uDrying: { value: afterRain ? 1 : 0 }, uNightDim: { value: night } });
     if (near) Object.assign(shader.uniforms, { uNearMap: near.map, uNearRect: near.rect, uMidMap: near.midMap, uMidRect: near.midRect });
     shader.vertexShader = 'varying vec2 vGroundXZ;\nvarying float vGroundUp;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vGroundXZ = position.xz; vGroundUp = normal.y;');
-    shader.fragmentShader = 'uniform sampler2D uDetail;\nuniform float uLifeTime, uClouds, uPuddles, uNightDim;\nvarying vec2 vGroundXZ;\nvarying float vGroundUp;\nfloat groundPuddle = 0.0, streetWet = 0.0, wetGrain = 0.0;\n' + (near ? 'uniform sampler2D uNearMap, uMidMap;\nuniform vec4 uNearRect, uMidRect;\n' : '') + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+    shader.fragmentShader = 'uniform sampler2D uDetail;\nuniform float uLifeTime, uClouds, uPuddles, uDrying, uNightDim;\nvarying vec2 vGroundXZ;\nvarying float vGroundUp;\nfloat groundPuddle = 0.0, streetWet = 0.0, wetGrain = 0.0;\n' + (near ? 'uniform sampler2D uNearMap, uMidMap;\nuniform vec4 uNearRect, uMidRect;\n' : '') + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
       ${near ? `{ vec2 muv = (vGroundXZ - uMidRect.xy) / uMidRect.z;                         // a little further out, medium detail
         float mk = uMidRect.w * smoothstep(0.0, 0.1, min(min(muv.x, 1.0 - muv.x), min(muv.y, 1.0 - muv.y)));
         if (mk > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(uMidMap, muv).rgb, mk);
@@ -690,8 +881,10 @@ function addGroundDetail(material, detail, { roadMask, clouds = 0, puddles = 0, 
       float cloud = texture2D(uDetail, (vGroundXZ + drift) * 0.0016).g * 0.65 + texture2D(uDetail, (vGroundXZ + drift * 1.3) * 0.0043 + 0.4).g * 0.35;
       diffuseColor.rgb *= 1.0 - uClouds * smoothstep(0.525, 0.6, cloud);
       #ifdef STREET_MATERIAL
+        // One classification sample for puddles, surface detail and shade.
+        vec4 roadMaskSample=texture2D(roadClass,vGroundXZ/townSpan+.5);
         if(uPuddles>.0){
-          vec3 paving=texture2D(roadClass,vGroundXZ/townSpan+.5).rgb;
+          vec3 paving=roadMaskSample.rgb;
           vec2 mottling=texture2D(uDetail,vGroundXZ*.032+.13).rg;
           vec2 broken=texture2D(uDetail,vGroundXZ*.143+.7).rg;
           wetGrain=broken.r-.5;
@@ -699,17 +892,26 @@ function addGroundDetail(material, detail, { roadMask, clouds = 0, puddles = 0, 
           float levelArea=smoothstep(.982,.9998,vGroundUp);
           float basin=.68*mottling.g+.32*broken.g+.026*paving.g+.052*wetGrain;
           float seal=clamp(paving.r+.42*paving.b,0.,1.);
+          // After rain the crown and steep bits shed water first.
+          // Keep the existing depressions and wheel tracks connected.
+          float shed=uDrying*(1.-.72*paving.g)*(.045+.058*(1.-levelArea)+.038*mottling.r);
+          basin-=shed*(1.-smoothstep(.54,.66,basin));
           float rain=smoothstep(.365,.58,basin);
           float pools=smoothstep(.529,.589,basin)*levelArea;
-          streetWet=seal*(.17+.66*rain)*(.52+.48*levelArea);
-          groundPuddle=pools*seal;
+          // A thin damp rim persists where a puddle meets rough paving.
+          float rim=rain*(1.-pools)*(.07+.09*broken.r);
+          streetWet=seal*(.17+.66*rain+rim)*(.52+.48*levelArea);
+          float outlet=smoothstep(.62,.95,min(paving.r,paving.b));
+          groundPuddle=pools*seal*(1.-outlet);
+          streetWet=mix(streetWet,.54*levelArea,outlet);
+          streetWet*=1.-uDrying*.81*(1.-rain)*(1.-outlet);
           diffuseColor.rgb*=1.-.18*streetWet;
         }
       #else
       groundPuddle = uPuddles * smoothstep(0.55, 0.60, texture2D(uDetail, vGroundXZ * 0.031 + 0.13).g * 0.7 + texture2D(uDetail, vGroundXZ * 0.11).g * 0.3) * smoothstep(0.992, 0.999, vGroundUp);
       #endif
       diffuseColor.rgb *= 1.0 - 0.45 * groundPuddle;`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.085, groundPuddle);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.085, groundPuddle);\n#ifdef STREET_MATERIAL\n  roughnessFactor=mix(roughnessFactor,.83,uDrying*uPuddles*roadMaskSample.r*(1.-smoothstep(.03,.53,streetWet))*(1.-groundPuddle));\n#endif\n')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor *= 1.-groundPuddle;');
     if (reflection) {
       Object.assign(shader.uniforms,reflection);
@@ -745,15 +947,17 @@ function addGroundDetail(material, detail, { roadMask, clouds = 0, puddles = 0, 
           float fade=smoothstep(.001,.036,min(edgeWet.x,edgeWet.y));
           vec2 grit=texture2D(uDetail,vGroundXZ*.67).rg-.5;
           float film=1.-groundPuddle;
-          float distort=.28+.88*film;
+          float micro=clamp(.5+wetGrain*2.4+grit.y*.8,0.,1.);
+          float distort=mix(.15,1.05+.75*micro,film);
           uvWet+=vec2(grit.x*.011+wetGrain*.006,grit.y*.052+wetGrain*.034)*distort;
-          vec2 spread=vec2(.00065,.0025+.015*film);
+          vec2 spread=vec2(.00055+.0016*film,.0018+(.012+.017*micro)*film);
           vec3 glint=texture2D(uRefl,uvWet).rgb*.44;
           glint+=.20*(texture2D(uRefl,uvWet+spread).rgb+texture2D(uRefl,uvWet-spread).rgb);
           glint+=.08*(texture2D(uRefl,uvWet+spread*2.7).rgb+texture2D(uRefl,uvWet-spread*2.7).rgb);
           float grazing=1.-clamp(normalize(wetRay).y,0.,1.);
           float fresnel=.025+.975*pow(grazing,5.);
           float reflectance=mix(.09,.22,groundPuddle)+.77*fresnel+.16*grazing;
+          reflectance*=mix(1.24,.78+.44*micro,film);
           outgoingLight=mix(outgoingLight,glint*1.18,wetMask*fade*min(.94,reflectance));
         }
         #else
@@ -828,6 +1032,7 @@ export function buildGround(scene, preset, surface, options = {}, paint=groundPa
       ctx.lineWidth = width;
       ctx.stroke();
     };
+    surface.trailBed?.paint(paintBand);
     // RGB = carriageway, wheel paths, sidewalk. Cross streets cut into the sidewalk.
     const roads = scene.roads.filter(r=>!r.tram && !r.bridge && preset.roads[r.kind]?.surface === 'asphalt');
     for(const r of roads) if(r.sidewalk) paintBand(r.points,r.width+2*r.sidewalk,'#00f');
@@ -843,6 +1048,17 @@ export function buildGround(scene, preset, surface, options = {}, paint=groundPa
           paintBand(path,.39,'#ffce00');
         }
       }
+    }
+    if(surface.apron){
+      ctx.save();ctx.fillStyle='#f00';ctx.beginPath();
+      for(const [x,z] of surface.apron.ring)ctx.lineTo(x,z);
+      ctx.closePath();ctx.fill();ctx.restore();
+    }
+    // Encode a draining apron in the existing road mask. High blue
+    // with a full red channel is never a wheel track or a sidewalk.
+    if(reflection)for(const [x,z,dx,dz] of surface.grateFrames||[]){
+      ctx.save();ctx.translate(x,z);ctx.rotate(Math.atan2(dz,dx));
+      ctx.fillStyle='#f0f';ctx.fillRect(-.42,-.17,.84,.34);ctx.restore();
     }
     // Use the spare alpha channel for contact with walls, independent of
     // street orientation. Exclude raised parts, bridges and landmark pads.
@@ -906,7 +1122,7 @@ export function buildGround(scene, preset, surface, options = {}, paint=groundPa
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(index);
     g.computeVertexNormals();
-    const mesh = new THREE.Mesh(g, addGroundDetail(new THREE.MeshStandardMaterial({ map: texture, roughness: preset.mood.wet ? 0.32 : 0.95, metalness: preset.mood.wet ? 0.12 : 0 }), detail, { roadMask, clouds: preset.mood.night || preset.mood.precipitation ? 0 : preset.conditions?.weather === 'cloudy' ? 0.1 : 0.22, puddles: preset.mood.wet ? 1 : 0, reflection, near, night: preset.mood.night ? 1 : 0 }));
+    const mesh = new THREE.Mesh(g, addGroundDetail(new THREE.MeshStandardMaterial({ map: texture, roughness: preset.mood.wet ? 0.32 : 0.95, metalness: preset.mood.wet ? 0.12 : 0 }), detail, { roadMask, clouds: preset.mood.night || preset.mood.precipitation ? 0 : preset.conditions?.weather === 'cloudy' ? 0.1 : 0.22, puddles: preset.mood.wet ? 1 : 0, afterRain: preset.conditions?.weather === 'after', reflection, near, night: preset.mood.night ? 1 : 0 }));
     mesh.name = `Terrain ${tx}-${ty}`; mesh.receiveShadow = true;
     group.add(mesh);
   }
@@ -921,6 +1137,8 @@ export function buildGround(scene, preset, surface, options = {}, paint=groundPa
   return group;
 }
 
+import {reflectingCourt,formalReflection} from './style/calm-water.js';
+import {kyokoMask} from './style/kyoko-pond.js';
 export function buildWater(scene, preset, surface) {
   const { n, step, sheet, wetV } = surface.terrain, half = scene.size / 2, pos = [], uv = [], flow = [];
   // Flow direction: water flows the way its surface (a smoothed sheet from the elevations) falls. A pond or moat that is nearly level does not flow.
@@ -962,7 +1180,9 @@ export function buildWater(scene, preset, surface) {
   mesh.name = 'Water'; mesh.receiveShadow = true; mesh.renderOrder = 1;
   mesh.userData.flow = map; mesh.userData.ripple = ripple;
   let sumY = 0; for (let i = 1; i < pos.length; i += 3) sumY += pos[i];
-  mesh.userData.level = sumY / (pos.length / 3);
+  mesh.userData.level = surface.terrain.ocean?.y ?? sumY / (pos.length / 3);
+  mesh.distanceInView=waterView(g.attributes.position.array);
+  const court=preset.architecturalDetail && reflectingCourt(mesh,surface.formalPools,!!preset.mood?.night);
   // reflection (each frame play.js hands in the picture from a camera mirrored in the water surface)
   // The water is shown only where the map has water. The ground is a 2 m mesh, so beside a narrow canal it dips below the water level for a metre or two
   // past the real bank, and a plain flat sheet would flood that strip (and the feet of the houses along it). A mask made from the water cells cuts it off there.
@@ -971,7 +1191,17 @@ export function buildWater(scene, preset, surface) {
   for (let r = 0; r < wn; r++) for (let c = 0; c < wn; c++) { let sum = 0, count = 0; for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const rr = Math.min(wn - 1, Math.max(0, r + dr)), cc = Math.min(wn - 1, Math.max(0, c + dc)); sum += wide[rr * wn + cc]; count++; } soft[r * wn + c] = Math.round(255 * sum / count); }
   // Reuse the shore mask sampler. G stores metres from surveyed sand,
   // including the wet side of the beach. Inland rivers pay no extra cost.
-  const surf=preset.architecturalDetail && scene.water.some(w=>w.kind==='ocean') &&
+  // The sand exposed underneath over-water galleries at low tide is
+  // still mapped. Give their sheltered inlet a quieter surface.
+  const inlet=preset.architecturalDetail&&[...(surface.publicRoofs?.values()||[])].some(r=>r.source==='marine');
+  if(inlet){
+    mesh.material.defines={...mesh.material.defines,TIDAL_INLET:1};
+    mesh.material.normalScale.set(.31,.37);
+    mesh.material.roughness=.118;
+    mesh.material.envMapIntensity=1.11;
+    if(!preset.mood?.night)mesh.material.color.set('#789694');
+  }
+  const surf=preset.architecturalDetail && !inlet && scene.water.some(w=>w.kind==='ocean') &&
     scene.areas.some(a=>a.kind==='sand');
   let mask=soft;
   if(surf){
@@ -982,7 +1212,15 @@ export function buildWater(scene, preset, surface) {
     }
     mesh.material.defines={...mesh.material.defines,BEACH_SURF:1};
   }
-  const wetMask = new THREE.DataTexture(mask, wn, wn, surf?THREE.RGFormat:THREE.RedFormat); wetMask.magFilter = wetMask.minFilter = THREE.LinearFilter; wetMask.needsUpdate = true;
+  // Only the complete mapped Kyoko-chi uses the spare G channel, in a
+  // scene where no coast/formal-court shader already owns the local styling.
+  const kyoko=!surf&&!inlet&&!court&&kyokoMask(scene,wetGrid);
+  if(kyoko){
+    mask=new Uint8Array(2*soft.length);
+    for(let i=0;i<soft.length;i++){mask[2*i]=soft[i];mask[2*i+1]=kyoko[i];}
+    mesh.material.defines={...mesh.material.defines,KYOKO_POND:1};
+  }
+  const wetMask = new THREE.DataTexture(mask, wn, wn, surf||kyoko?THREE.RGFormat:THREE.RedFormat); wetMask.magFilter = wetMask.minFilter = THREE.LinearFilter; wetMask.needsUpdate = true;
   const reflection = mesh.userData.reflection = { uRefl: { value: null }, uReflMatrix: { value: new THREE.Matrix4() }, uReflStrength: { value: 0 }, uWetMask: { value: wetMask }, uWetSize: { value: wetGrid.size } };
   mesh.material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, reflection, { uLifeTime: lifeTime });
@@ -991,16 +1229,46 @@ export function buildWater(scene, preset, surface) {
     shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
       float flowT = uLifeTime * 0.3, flowA = fract(flowT), flowB = fract(flowT + 0.5);
       vec2 flowStep = vFlow * 0.62;
+      #ifdef KYOKO_POND
+        float calmK=texture2D(uWetMask,vWetUv/uWetSize+0.5).g;
+        flowStep*=1.0-.94*calmK;
+      #endif
       vec4 flowColor = mix(texture2D(map, vMapUv - flowStep * flowA), texture2D(map, vMapUv - flowStep * flowB + 0.37), abs(1.0 - 2.0 * flowA));
       float streak = smoothstep(0.62, 0.9, flowColor.g) * length(vFlow);                   // fast water shows white streaks
+      #ifdef KYOKO_POND
+        streak*=1.0-calmK;
+      #endif
       diffuseColor *= flowColor; diffuseColor.rgb += streak * 0.10;
+      #ifdef KYOKO_POND
+        // Approximate a shaded garden's fresh water, not a measured colour.
+        // Leave ambient/weather lighting and the existing reflection intact.
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.050,.075,.046)*(.86+.20*flowColor.g),calmK);
+      #endif
       float wetK = texture2D(uWetMask, vWetUv / uWetSize + 0.5).r; if (wetK < 0.3) discard; diffuseColor.a *= smoothstep(0.3, 0.55, wetK);`);
     shader.fragmentShader = 'uniform sampler2D uRefl, uWetMask;\nuniform float uReflStrength, uLifeTime, uWetSize;\nvarying vec4 vReflCoord;\nvarying vec2 vFlow;\nvarying vec2 vWetUv;\n' + shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       if (uReflStrength > 0.0) {
-        vec2 ruv = vReflCoord.xy / vReflCoord.w + normal.xy * 0.035;
+        vec2 ruv = vReflCoord.xy/vReflCoord.w;
+        #ifdef TIDAL_INLET
+          float ripples=sin(vWetUv.x*3.81+vWetUv.y*6.28+uLifeTime*1.8);
+          float farRipples=1.-smoothstep(1.,6.,length(fwidth(vWetUv)));
+          ruv+=normal.xy*vec2(.013,.047)+vec2(.0008,.0025)*ripples*farRipples;
+        #else
+          #ifdef KYOKO_POND
+            ruv+=normal.xy*mix(.035,.008,calmK);
+          #else
+            ruv+=normal.xy*.035;
+          #endif
+        #endif
         vec3 mirrored = texture2D(uRefl, clamp(ruv, 0.002, 0.998)).rgb;
         float fres = pow(1.0 - max(dot(normalize(vViewPosition), normal), 0.0), 2.0);
         float k = uReflStrength * (0.22 + 0.78 * fres);
+        #ifdef KYOKO_POND
+          k=mix(k,min(1.,.10*uReflStrength+k*1.14),calmK);
+        #endif
+        #ifdef TIDAL_INLET
+          k=min(1.,.11*uReflStrength+k*1.14);
+          diffuseColor.rgb*=.76;
+        #endif
         totalEmissiveRadiance += mirrored * k * 0.85;
         diffuseColor.rgb *= 1.0 - 0.6 * k;
       }
@@ -1024,8 +1292,14 @@ export function buildWater(scene, preset, surface) {
         diffuseColor.a=mix(diffuseColor.a,1.,.44+.48*foam);
       #endif
       `);
+    if(inlet)shader.fragmentShader=shader.fragmentShader.replace('#include <fog_fragment>',
+      '#ifdef USE_FOG\n'+
+      'float inletHaze = 1.-exp(-fogDensity*fogDensity*vFogDepth*vFogDepth*.61);\n'+
+      'gl_FragColor.rgb=mix(gl_FragColor.rgb,fogColor*vec3(.59,.704,.771),inletHaze);\n'+
+      '#endif');
+    formalReflection(shader,court);
   };
-  mesh.material.customProgramCacheKey = () => surf?'water-beach':'water-mirror-flow';
+  mesh.material.customProgramCacheKey = () => (inlet?'water-tidal-inlet':surf?'water-beach':'water-mirror-flow')+(court?'-court':'')+(kyoko?'-kyoko':'');
   // Foam and leaves drifting on the surface, so the direction and speed of the flow can be seen
   const flecks = 360, fp = new Float32Array(flecks * 3), age = new Float32Array(flecks), wetList = [];
   for (let i = 0; i < n * n; i++) if (wetV[i] && ok(i) && (fx[i] || fz[i])) wetList.push(i);
@@ -1052,6 +1326,7 @@ export function buildWater(scene, preset, surface) {
 // Kerbs. A low row of stones between sidewalk and carriageway on roads that have sidewalks (the ground is one surface, so this alone is 3D to show the step).
 export function buildKerbs(scene, preset, surface) {
   const batch = new Batch(), junctions = findJunctions(scene), half = scene.size / 2 - 1, SIDEWALK = 12;
+  const beds=preset.architecturalDetail?kerbBeds(surface,batch):null;
   for (const road of scene.roads) {
     if (!road.sidewalk || road.bridge) continue;
     const samples = walkPolyline(road.points, 2.5);
@@ -1062,15 +1337,82 @@ export function buildKerbs(scene, preset, surface) {
       if (len < 0.5 || Math.abs(mx) > half || Math.abs(mz) > half || surface.grid.at(mx + ox, mz + oz) !== SIDEWALK || surface.deck.at(mx, mz) || junctions.near(mx, mz, 1.2)) continue;
       // A kerb stone follows the slope of the road. (It used to be a level box at the average height, so on a hill each stone stuck out at one end and sank at the other.)
       const dx = (pb[0] - pa[0]) / len, dz = (pb[1] - pa[1]) / len, px = -dz * 0.09, pz = dx * 0.09, e = 0.02;
-      const A = [pa[0] - dx * e, pa[1] - dz * e], B = [pb[0] + dx * e, pb[1] + dz * e], ya = surface.heightAt(A[0], A[1]), yb = surface.heightAt(B[0], B[1]);
-      const corner = (q, y, sy, sz) => [q[0] + px * sz, y + 0.045 + 0.075 * sy, q[1] + pz * sz], uv = [0, 1, 1, 0];
-      batch.quad('kerb', corner(A, ya, -1, 1), corner(B, yb, -1, 1), corner(B, yb, 1, 1), corner(A, ya, 1, 1), uv);
-      batch.quad('kerb', corner(B, yb, -1, -1), corner(A, ya, -1, -1), corner(A, ya, 1, -1), corner(B, yb, 1, -1), uv);
-      batch.quad('kerb', corner(A, ya, 1, 1), corner(B, yb, 1, 1), corner(B, yb, 1, -1), corner(A, ya, 1, -1), uv);
+      for(const [lo,hi] of beds?.spans(...pa,dx,dz,len,side,road.sidewalk)??[[0,len]]){
+        if(lo===0&&hi>.4)beds?.verge(...pa,dx,dz,side);
+        const A=[pa[0]+dx*(lo-e),pa[1]+dz*(lo-e)],B=[pb[0]+dx*(hi-len+e),pb[1]+dz*(hi-len+e)];
+        const ya=surface.heightAt(...A),yb=surface.heightAt(...B);
+        const corner = (q, y, sy, sz) => [q[0] + px * sz, y + 0.045 + 0.075 * sy, q[1] + pz * sz], uv = [0, 1, 1, 0];
+        if(preset.architecturalDetail){
+          // Chamfer both arrises. Shade the toe more on the traffic side.
+          const stone=.92+.075*Math.sin(mx*2.12+mz*.83);
+          const end=(q,y,k)=>[corner(q,y,-1,k),corner(q,y,.8,k),corner(q,y,1,k*.83)];
+          for(const k of [1,-1]){
+            const a=end(A,ya,k),b=end(B,yb,k),foot=stone*(k===side?.57:.37);
+            if(k===-1)for(let n=0;n<3;n++)[a[n],b[n]]=[b[n],a[n]];
+            batch.quad('kerb',a[0],b[0],b[1],a[1],uv,[foot,foot,stone,stone]);
+            batch.quad('kerb',a[1],b[1],b[2],a[2],uv,[stone,stone,1,1]);
+          }
+          batch.quad('kerb',corner(A,ya,1,.83),corner(B,yb,1,.83),corner(B,yb,1,-.83),corner(A,ya,1,-.83),uv,[stone,stone,stone,stone]);
+        }else{
+          batch.quad('kerb', corner(A, ya, -1, 1), corner(B, yb, -1, 1), corner(B, yb, 1, 1), corner(A, ya, 1, 1), uv);
+          batch.quad('kerb', corner(B, yb, -1, -1), corner(A, ya, -1, -1), corner(A, ya, 1, -1), corner(B, yb, 1, -1), uv);
+          batch.quad('kerb', corner(A, ya, 1, 1), corner(B, yb, 1, 1), corner(B, yb, 1, -1), corner(A, ya, 1, -1), uv);
+        }
+        for(const [q,y,k] of [[A,ya,-1],[B,yb,1]]){
+          if(k<0?lo===0:hi===len)continue;
+          const shoulder=preset.architecturalDetail?.8:1;
+          batch.quad('kerb',corner(q,y,-1,k),corner(q,y,-1,-k),corner(q,y,shoulder,-k),corner(q,y,shoulder,k));
+          if(preset.architecturalDetail)batch.quad('kerb',corner(q,y,.8,k),corner(q,y,.8,-k),corner(q,y,1,-.83*k),corner(q,y,1,.83*k));
+        }
+      }
+    }
+  }
+  // Follow the existing painted 60 x 36 cm grate. Leave the five
+  // slots open. Share the kerb draw call and its vertex tint channel.
+  for(const [x,z,dx,dz] of surface.grateFrames||[]){
+    if(Math.max(Math.abs(x),Math.abs(z))>half)continue;
+    const at=(u,v)=>{
+      const a=x+dx*u-dz*v,b=z+dz*u+dx*v;
+      return [a,surface.heightAt(a,b)+.014,b];
+    };
+    const bar=(a,b,l,r)=>{
+      const A=at(a,l),B=at(a,r),C=at(b,r),D=at(b,l);
+      batch.quad('kerb',A,B,C,D,undefined,[.21,.13,.13,.21]);
+      const foot=([x,y,z])=>[x,y-.028,z];
+      for(const [p,q] of [[A,B],[B,C],[C,D],[D,A]])
+        batch.quad('kerb',q,p,foot(p),foot(q),undefined,[.12,.12,.05,.05]);
+    };
+    bar(-.3,.3,-.18,-.14);bar(-.3,.3,.14,.18);
+    for(let i=0;i<6;i++)bar(i?-.195+.11*(i-1):-.3,i===5?.3:-.245+.11*i,-.14,.14);
+  }
+  // Inferred lawn edges share the road kerb batch. Only the straight
+  // frontage has a surveyed path beside it. Keep the rear and ends open.
+  for(const plot of surface.plantingPlots||[]){
+    const front=plot.ring;
+    for(let i=1;i<front.length/2;i++){
+      const [x,z]=front[i-1],[u,v]=front[i],dx=u-x,dz=v-z;
+      // Front samples are one metre apart. Reserve the full paved bay
+      // including half a stone beyond both ends of its footprint.
+      if(surface.restAreas?.some(b=>{
+        const a=x+.5*dx-b.x,c=z+.5*dz-b.z,t=(c*b.dx-a*b.dz)*b.side;
+        return Math.abs(a*b.dx+c*b.dz)<4.25&&t> -4.1&&t<2.5;
+      }))continue;
+      const h=surface.heightAt(x,z),k=surface.heightAt(u,v);
+      if(Math.abs(h-k)>.11)continue;
+      // 14 cm wide, 6 cm exposed, 12 mm chamfers and a 10 mm joint.
+      const section=t=>[[-.07,-.045],[-.07,.048],[-.058,.06],[.058,.06],[.07,.048],[.07,-.045]]
+        .map(([w,y])=>[x+dx*t-dz*w,h+(k-h)*t+y,z+dz*t+dx*w]);
+      const a=section(.005),b=section(.995);
+      for(let j=0;j<5;j++)batch.quad('kerb',a[j],a[j+1],b[j+1],b[j]);
+      batch.quad('kerb',a[0],a[5],a[4],a[1]);
+      batch.quad('kerb',b[1],b[4],b[5],b[0]);
+      batch.quad('kerb',a[1],a[4],a[3],a[2]);
+      batch.quad('kerb',b[2],b[3],b[4],b[1]);
     }
   }
   const group = new THREE.Group(); group.name = 'Kerbs';
-  addAll(group, batch.meshes(() => new THREE.MeshStandardMaterial({ color: preset.ground.curb || '#b9b6ad', roughness: 0.9 }), { castShadow: false }));
+  group.userData.beds=beds?.finish()??0;
+  addAll(group, batch.meshes(key => new THREE.MeshStandardMaterial({ color: key.startsWith('c|')?key.slice(2):preset.ground.curb || '#b9b6ad', roughness: 0.9 }), { castShadow: false }));
   return group;
 }
 
@@ -1226,7 +1568,7 @@ export function buildDeckGuards(preset, surface) {
   const batch = new Batch(), rail = preset.props.bridgeRail;
   // No open edge on a deck: after the railings are laid, every cell on the rim of a deck that stands more than a metre above the ground is looked at, and
   // where no railing guards it (an outside corner where two pieces meet, an end that stops in mid-air) a short length of railing is put there.
-  { const D = surface.deck, D2 = surface.deck2, n = D.n, cell = surface.cell, halfT = surface.half, K = 'c|#7f878c', isDeck = id => Boolean(id) && surface.decks[id - 1]?.kind !== 'terrace';   /* every kind of deck — footbridges and station decks, bridges, platforms up on a viaduct and the stairs to them — but not the stepped terraces at a river's edge, which are open to the bank by design */
+  { const D = surface.deck, D2 = surface.deck2, n = D.n, cell = surface.cell, halfT = surface.half, K = 'c|#7f878c', isDeck = id => Boolean(id) && surface.decks[id - 1]?.kind !== 'terrace' && surface.decks[id - 1]?.kind !== 'guarded-ramp' && surface.decks[id - 1]?.kind !== 'gallery';   /* every kind of deck — footbridges and station decks, bridges, platforms up on a viaduct and the stairs to them — but not the stepped terraces at a river's edge, which are open to the bank by design */
     const any = (c, r) => c >= 0 && r >= 0 && c < n && r < n && (D.data[r * n + c] || D2.data[r * n + c]);
     for (let r = 1; r < n - 1; r++) for (let c = 1; c < n - 1; c++) { const id = D.data[r * n + c]; if (!isDeck(id) && !isDeck(D2.data[r * n + c])) continue;
       const x = (c + 0.5) * cell - halfT, z = (r + 0.5) * cell - halfT, y = surface.groundAt(x, z, 1e4); if (surface.classAt(x, z) === 30) continue;

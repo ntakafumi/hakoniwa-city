@@ -3,6 +3,7 @@
 // Long elevated stretches are in scene.viaducts; nothing is painted under them, and the deck and piers are built here.
 // Double and quadruple track arrive from the map as separate lines. Each track looks at its neighbours, so poles, crossings and platforms go on the outer sides only.
 import * as THREE from 'three';
+import { passingRail } from './sound-field.js';
 import { walkPolyline } from './geo.js';
 import { Batch, FineBatch } from './mesh.js';
 import { lifeTime } from './life.js';
@@ -10,6 +11,51 @@ import { isRoad } from './surface.js';
 import { vendingTexture } from './textures.js';
 import { thinLine } from './scatter.js';
 const addAll = (group, list) => { if (list.length) group.add(...list); };   // adding an empty list of meshes is not an error
+
+// Stitch map fragments at their actual endpoints, independent of bridge tags.
+// A change of drawing height is not a terminus. Do not join two nearby
+// parallel lines or an ambiguous switch; preserve service/underground data.
+export function planRailRoutes(lines) {
+  const entries=lines.filter(l=>l.road.points?.length>=2);
+  const service=l=>['yard','siding','crossover','spur'].includes(l.road.railService||'');
+  const ends=entries.flatMap((l,i)=>[0,1].map(side=>{
+    const pts=l.road.points,p=side?pts.at(-1):pts[0],q=side?pts.at(-2):pts[1];
+    const d=Math.hypot(p[0]-q[0],p[1]-q[1])||1;
+    return {key:i*2+side,i,side,p,dx:(p[0]-q[0])/d,dz:(p[1]-q[1])/d};
+  }));
+  const match=new Map();
+  for(const a of ends){
+    const la=entries[a.i],found=[];
+    for(const b of ends){
+      if(a.i===b.i)continue;
+      const lb=entries[b.i];
+      if(Boolean(la.road.tram)!==Boolean(lb.road.tram)||service(la)!==service(lb))continue;
+      if(la.road.railSubclass&&lb.road.railSubclass&&la.road.railSubclass!==lb.road.railSubclass)continue;
+      const d=Math.hypot(a.p[0]-b.p[0],a.p[1]-b.p[1]),dot=a.dx*b.dx+a.dz*b.dz;
+      if(d<=.8&&dot<-.70)found.push({b,score:d+(1+dot)*.35});
+    }
+    found.sort((u,v)=>u.score-v.score);
+    if(found.length&&(!found[1]||found[1].score-found[0].score>.10))match.set(a.key,found[0].b);
+  }
+  const links=new Map();
+  for(const a of ends){const b=match.get(a.key);if(b&&match.get(b.key)?.key===a.key)links.set(a.key,b);}
+  const seen=new Set(),routes=[];
+  function walk(start){
+    if(seen.has(start.i))return;
+    const points=[],parts=[];let d=0,e=start,closed=false;
+    const append=p=>{const q=points.at(-1);if(q){const gap=Math.hypot(p[0]-q[0],p[1]-q[1]);if(gap<1e-6)return;d+=gap;}points.push(p);};
+    while(e&&!seen.has(e.i)){
+      const item=entries[e.i],p=e.side?item.road.points.slice().reverse():item.road.points;
+      seen.add(e.i);append(p[0]);const from=d;for(let k=1;k<p.length;k++)append(p[k]);
+      parts.push({from,to:d,elevated:item.elevated,layer:item.road.railLayer||0,source:e.i});
+      const next=links.get(e.i*2+(1-e.side));if(next&&next.i===start.i)closed=true;e=next;
+    }
+    routes.push({road:{...entries[start.i].road,points},parts,service:service(entries[start.i]),closed});
+  }
+  for(const e of ends)if(!links.has(e.key))walk(e);
+  for(const e of ends)walk(e);
+  return routes;
+}
 
 export function buildRails(scene, preset, surface) {
   const group = new THREE.Group(); group.name = 'Railway';
@@ -20,48 +66,61 @@ export function buildRails(scene, preset, surface) {
   const inside = (x, z) => Math.abs(x) < half && Math.abs(z) < half;
   const atEdge = ([x, z]) => Math.abs(x) > half - 4 || Math.abs(z) > half - 4;
 
-  // --- Turn each track into points 1 m apart (trains, crossings and stations address it by distance). Heights are decided here too ---
+  // Resample the connected route (rather than each tile/bridge fragment).
+  // Positive map layers establish relative vertical ordering, not surveyed
+  // metres. Use a continuous, estimated grade so a short bridge remains raised.
   const tracks = [];
-  const makeTrack = ({ road, elevated }, pts) => {
-    let ys, lift = null;
-    // A track on the ground lies on the ground, or on the deck of a bridge over water where it crosses one. It does not climb onto a pedestrian
-    // deck, a station passage or a platform that passes over it (they are decks too, and groundAt answers with the topmost one: the sleepers and
-    // rails used to be drawn up on the footbridge).
-    if (!elevated) ys = pts.map(([x, z]) => { const id = surface.deck.at(x, z), d = id ? surface.decks[id - 1] : null; return d && !d.deck && !d.added ? surface.groundAt(x, z, null) : surface.heightAt(x, z); });
-    else {                                                               // Viaduct: the deck sits on a smoothed terrain height. An end inside the map becomes a ramp down to the track on the ground
-      const raw = pts.map(([x, z]) => (surface.originalAt || surface.heightAt)(x, z)), n = pts.length, W = 20, sum = [0];
-      for (const v of raw) sum.push(sum[sum.length - 1] + v);
-      const rampA = !atEdge(pts[0]), rampB = !atEdge(pts[n - 1]);
-      lift = pts.map((_, i) => { const d = Math.min(rampA ? i : Infinity, rampB ? n - 1 - i : Infinity), t = Math.min(1, d / 50); return HIGH * t * t * (3 - 2 * t); });
-      ys = pts.map((_, i) => { const a = Math.max(0, i - W), b = Math.min(n, i + W + 1), smooth = (sum[b] - sum[a]) / (b - a), k = lift[i] / HIGH; return raw[i] + (smooth - raw[i]) * k + lift[i]; });
-    }
-    return { road, elevated, pts, ys, lift, length: pts.length - 1 };
+  const makeTrack = (line, pts) => {
+    const raw=pts.map(([x,z])=>(surface.originalAt||surface.heightAt)(x,z)), n=pts.length,W=20,sum=[0];
+    for(const v of raw)sum.push(sum[sum.length-1]+v);
+    const ground=pts.map(([x,z])=>{const id=surface.deck.at(x,z),d=id?surface.decks[id-1]:null;
+      return d&&!d.deck&&!d.added?surface.groundAt(x,z,null):surface.heightAt(x,z);});
+    const spans=line.parts.filter(p=>p.elevated);
+    const lift=pts.map(p=>{
+      let h=0;
+      for(const part of spans){
+        const height=HIGH*Math.min(2,Math.max(1,part.layer)),distance=Math.max(part.from-p[4],p[4]-part.to,0);
+        const t=Math.max(0,1-distance/Math.max(95,height*22));
+        h=Math.max(h,height*t*t*(3-2*t));
+      }
+      return h;
+    });
+    const ys=pts.map((_,i)=>{const a=Math.max(0,i-W),b=Math.min(n,i+W+1),smooth=(sum[b]-sum[a])/(b-a),k=Math.min(1,lift[i]/HIGH);
+      return ground[i]+(smooth-ground[i])*k+lift[i];});
+    return {road:line.road,elevated:lift.some(h=>h>.35),pts,ys,lift,length:pts.length-1,
+      service:line.service,closed:line.closed,edgeA:atEdge(pts[0]),edgeB:atEdge(pts.at(-1))};
   };
-  for (const line of lines) {
-    let run = [];
-    const flush = () => { if (run.length > 6) tracks.push(makeTrack(line, run)); run = []; };
-    for (const p of walkPolyline(line.road.points, 1)) { if (inside(p[0], p[1])) run.push(p); else flush(); }
+  for (const line of planRailRoutes(lines)) {
+    let run=[];
+    const flush=()=>{if(run.length>6)tracks.push(makeTrack(line,run));run=[];};
+    for(const p of walkPolyline(line.road.points,1)){if(inside(p[0],p[1]))run.push(p);else flush();}
     flush();
   }
   if (!tracks.length) return group;
-  const index = (track, s) => Math.max(0, Math.min(track.length, Math.round(s)));
-  const along = (track, s) => track.pts[index(track, s)];
-  const yAt = (track, s) => track.ys[index(track, s)];
+  const index=(track,s)=>Math.max(0,Math.min(track.length,Math.round(s)));
+  const raisedAt=(track,s,threshold=.35)=>track.lift[index(track,s)]>threshold;
+  const along=(track,s)=>{
+    const L=track.length,i=Math.max(0,Math.min(L-1,Math.floor(s))),a=track.pts[i],b=track.pts[i+1],f=s-i;
+    const d=Math.hypot(b[0]-a[0],b[1]-a[1])||1;
+    return [a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,(b[0]-a[0])/d,(b[1]-a[1])/d];
+  };
+  const yAt=(track,s)=>{const i=Math.max(0,Math.min(track.length-1,Math.floor(s)));return track.ys[i]+(track.ys[i+1]-track.ys[i])*(s-i);};
   const nearestOn = (track, x, z) => { let best = Infinity, at = 0; track.pts.forEach((p, k) => { const d = Math.hypot(p[0] - x, p[1] - z); if (d < best) { best = d; at = k; } }); return [at, best]; };
 
   // Is there another track beside this one? (side = 1 is right of the direction of travel, -1 is left. px = x - dz * side * d, pz = z + dx * side * d)
   const cellN = 9, bins = new Map(), keyN = (x, z) => Math.floor(x / cellN) + ':' + Math.floor(z / cellN);
-  tracks.forEach((t, ti) => t.pts.forEach(([x, z]) => { const key = keyN(x, z); (bins.get(key) || bins.set(key, []).get(key)).push([x, z, ti]); }));
-  const otherNear = (ti, x, z, r) => { for (let cz = -1; cz <= 1; cz++) for (let cx = -1; cx <= 1; cx++) { const list = bins.get(keyN(x + cx * cellN, z + cz * cellN)); if (list) for (const p of list) if (p[2] !== ti && Math.hypot(p[0] - x, p[1] - z) < r) return true; } return false; };
-  const beside = (ti, s, side, reach = 5.6) => { const [x, z, dx, dz] = along(tracks[ti], s); for (let d = 2.4; d <= reach; d += 1.6) if (otherNear(ti, x - dz * side * d, z + dx * side * d, 1.3)) return true; return false; };
+  tracks.forEach((t,ti)=>t.pts.forEach(([x,z],i)=>{const key=keyN(x,z);(bins.get(key)||bins.set(key,[]).get(key)).push([x,z,ti,t.ys[i]]); }));
+  const otherNear=(ti,x,z,r,y)=>{for(let cz=-1;cz<=1;cz++)for(let cx=-1;cx<=1;cx++){const list=bins.get(keyN(x+cx*cellN,z+cz*cellN));if(list)for(const p of list)if(p[2]!==ti&&Math.abs(p[3]-y)<2.8&&Math.hypot(p[0]-x,p[1]-z)<r)return true;}return false;};
+  const beside = (ti, s, side, reach = 5.6) => { const [x, z, dx, dz] = along(tracks[ti], s); for (let d = 2.4; d <= reach; d += 1.6) if (otherNear(ti, x - dz * side * d, z + dx * side * d, 1.3,yAt(tracks[ti],s))) return true; return false; };
 
   // --- Sleepers and rails, viaduct deck and piers, overhead wires ---
   // Ends of the line: an end of a track inside the town with no other track carrying on from it. A buffer stop stands there.
   for (const track of tracks) {
     for (const [flag, k, sgn] of [['termA', 0, -1], ['termB', track.pts.length - 1, 1]]) { const [x, z, dx, dz] = track.pts[k];
       if (atEdge([x, z]) || !inside(x, z)) continue;
-      if (tracks.some(o => o !== track && [o.pts[0], o.pts[o.pts.length - 1]].some(p => Math.hypot(p[0] - x, p[1] - z) < 8))) continue;
-      if ((scene.railPortals || []).some(p => Math.hypot(p[0] - x, p[1] - z) < 12)) continue;       // the line goes underground here: the train runs on into the tunnel
+      if (tracks.some(o => o !== track && [o.pts[0], o.pts[o.pts.length - 1]].some(p => Math.hypot(p[0] - x, p[1] - z) < 8)) || (scene.railPortals || []).some(p => Math.hypot(p[0] - x, p[1] - z) < 12)) {track['blocked'+flag.slice(-1)]=true;continue;} // ambiguous or tunnel connection: do not fabricate an active train disappearing here
+      const terminal=(scene.pois||[]).some(p=>['station','train_station','railway_station'].includes(p.class)||p.class==='railway'&&['station','halt'].includes(p.subclass) ? Math.hypot(p.x-x,p.z-z)<45 : false);
+      if(!terminal){track['blocked'+flag.slice(-1)]=true;continue;}
       track[flag] = true; if (track.road.tram) continue; const y = track.ys[k];   // (a tramway turns back at its last stop too, but has no buffers)
       batch.box('black', x, y + 0.55, z, -dz, dx, 0.9, 0.09, 0.09); for (const side of [-1, 1]) { batch.box('black', x - dz * side * gauge, y + 0.33, z + dx * side * gauge, dx, dz, 0.07, 0.3, 0.07); batch.box('black', x - dz * side * gauge - dx * sgn * 0.5, y + 0.2, z + dx * side * gauge - dz * sgn * 0.5, dx, dz, 0.45, 0.05, 0.05); }
       batch.box('lamp', x, y + 0.75, z, -dz, dx, 0.3, 0.12, 0.03); } }
@@ -91,7 +150,7 @@ export function buildRails(scene, preset, surface) {
             batch.quad('ballast', edge(x, z, dx, dz, y, o0 * side, h0), edge(nx, nz, ndx, ndz, ny, o0 * side, h0), edge(nx, nz, ndx, ndz, ny, o1 * side, h1), edge(x, z, dx, dz, y, o1 * side, h1), [u0, o0 * side / 2.4, u1, o1 * side / 2.4], [t0, t0, t1, t1]); o0 = o1; }
         }
         // the cable trough beside the track: concrete lids end to end, on the side with no neighbouring track
-        if (!track.elevated) { const side = !beside(ti, i, 1, 4) ? 1 : !beside(ti, i, -1, 4) ? -1 : 0, tx = (x + nx) / 2 - dz * side * 2.5, tz = (z + nz) / 2 + dx * side * 2.5, cls = side ? surface.classAt(tx, tz) : 30;
+        if (!raisedAt(track,i)) { const side = !beside(ti, i, 1, 4) ? 1 : !beside(ti, i, -1, 4) ? -1 : 0, tx = (x + nx) / 2 - dz * side * 2.5, tz = (z + nz) / 2 + dx * side * 2.5, cls = side ? surface.classAt(tx, tz) : 30;
           if (side && !isRoad(cls) && cls !== 30 && cls !== 20 && !surface.wet.at(tx, tz) && !surface.solids.hit(tx, tz, null, 0.3)) {   // (each lid follows the ground from end to end, a hand's breadth proud of it, with a gap to the next)
             const lid = (px, pz, ex, ez, f, o, h) => { const qx = px - ez * side * o, qz = pz + ex * side * o; return [qx, Math.max(surface.heightAt(qx, qz), f - 0.34) + h, qz]; }, A = (o, h) => lid(x + dx * 0.02, z + dz * 0.02, dx, dz, y, o, h), B = (o, h) => lid(nx - ndx * 0.02, nz - ndz * 0.02, ndx, ndz, ny, o, h);
             batch.quad('trough', A(2.33, 0.11), B(2.33, 0.11), B(2.67, 0.11), A(2.67, 0.11)); for (const o of [2.33, 2.67]) batch.quad('trough', A(o, -0.1), B(o, -0.1), B(o, 0.11), A(o, 0.11));
@@ -139,8 +198,8 @@ export function buildRails(scene, preset, surface) {
       if (i % (spec.poleSpacing || 36) === 8) {                                                                  // Overhead line mast (on the side with no neighbouring track) and the wires
         const side = !beside(ti, i, 1, 4) ? 1 : !beside(ti, i, -1, 4) ? -1 : 0;
         if (side) {
-          const off = track.elevated ? 2.05 : 2.9, px = x - dz * side * off, pz = z + dx * side * off, raised = track.elevated && track.lift[i] > 0.35;
-          const onLand = track.elevated ? raised || !surface.wet.at(px, pz) : !surface.wet.at(px, pz) && surface.classAt(px, pz) !== 30 && !isRoad(surface.classAt(px, pz));
+          const raised=raisedAt(track,i),off=raised?2.05:2.9,px=x-dz*side*off,pz=z+dx*side*off;
+          const onLand=raised||!surface.wet.at(px,pz)&&surface.classAt(px,pz)!==30&&!isRoad(surface.classAt(px,pz));
           if (onLand) {
             // A mast as it stands beside a Japanese line: a tapered concrete pole (a steel one on a viaduct) with bands, a hinged bracket of tubes held off
             // the pole by insulators (a top tube and a sloping main tube meeting over the track, where the upper wire hangs), a level tube lower down
@@ -180,7 +239,7 @@ export function buildRails(scene, preset, surface) {
   const crossings = [], stripe = (() => { const c = document.createElement('canvas'); c.width = 128; c.height = 8; const x = c.getContext('2d'); for (let k = 0; k < 8; k++) { x.fillStyle = k % 2 ? '#26282a' : '#f0c92e'; x.fillRect(k * 16, 0, 16, 8); } const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
   const armMaterial = new THREE.MeshStandardMaterial({ map: stripe, roughness: 0.7 });
   const blackMaterial = new THREE.MeshStandardMaterial({ color: '#232527', roughness: 0.6 });
-  const groundTracks = tracks.filter(t => !t.elevated);
+  const groundTracks = tracks.filter(t=>t.lift.some(h=>h<.5));
   for (const r of roads) {
     const hits = []; let travelled = 0;
     for (let j = 1; j < r.points.length; j++) {
@@ -189,7 +248,7 @@ export function buildRails(scene, preset, surface) {
         const hit = cross(track.road.points[i - 1], track.road.points[i], a, b);
         if (!hit || !inside(hit[0], hit[1]) || surface.deck.at(hit[0], hit[1])) continue;
         const [s, d] = nearestOn(track, hit[0], hit[1]);
-        if (d < 2) hits.push({ t: travelled + hit[2] * len, x: hit[0], z: hit[1], dx, dz, track, s });
+        if (d < 2 && !raisedAt(track,s,.5)) hits.push({ t: travelled + hit[2] * len, x: hit[0], z: hit[1], dx, dz, track, s });
       }
       travelled += len;
     }
@@ -303,10 +362,11 @@ export function buildRails(scene, preset, surface) {
   const gateSpots = [], stairsBuilt = [];   /* the station gates that are drawn: [x, z, facing x, facing z] just outside each, for the export */
   const stations = [], served = [], SKIP = ['subway', 'subway_entrance', 'train_station_entrance'];
   const buildPlatform = (track, ti, at, side) => {
+    const elevated=raisedAt(track,at,1.5);
     const lenP = Math.min(46, track.length - 14);
     if (lenP < 24) return false;
     const s0 = Math.max(6, Math.min(track.length - lenP - 6, at - lenP / 2)), H = 1.05, deckPts = [];
-    if (!track.elevated) { let n = 0, all = 0; for (let s = s0; s <= s0 + lenP; s += 4) { const [x, z, dx, dz] = along(track, s), v = surface.classAt(x - dz * side * 3.4, z + dx * side * 3.4); all++; if (v !== 30 && v !== 20 && !(v >= 14 && v <= 17)) n++; } if (n < all * 0.7) return false; }
+    if (!elevated) { let n = 0, all = 0; for (let s = s0; s <= s0 + lenP; s += 4) { const [x, z, dx, dz] = along(track, s), v = surface.classAt(x - dz * side * 3.4, z + dx * side * 3.4); all++; if (v !== 30 && v !== 20 && !(v >= 14 && v <= 17)) n++; } if (n < all * 0.7) return false; }
     // The way in: a small roofed gate, with the station's name across the front, two ticket gates and a ticket machine. On the ground it stands at the
     // foot of the platform's ramp; at a station up on a viaduct, at the foot of the stairs (flip: the platform lies the other way along the track).
     const gateAt = (sG, flip) => {
@@ -347,11 +407,11 @@ export function buildRails(scene, preset, surface) {
             for (let k = 0; k < 6; k++) fine.box('c|#6f7477', bx, gy + 0.45 + k * 0.045, bz, dx, dz, 0.28, 0.012, 0.006); fine.box('c|#3a3d40', bx + dx * 0.33, gy + 1.05, bz + dz * 0.33, dx, dz, 0.025, 0.045, 0.01); fine.box('c|#c9cccd', bx - dx * 0.25, gy + 1.6, bz - dz * 0.25, dx, dz, 0.09, 0.04, 0.004); }
       }
     };
-    if (!track.elevated && s0 - 8 > 0) gateAt(s0 - 7.2, false);
+    if (!elevated && s0 - 8 > 0) gateAt(s0 - 7.2, false);
     for (let s = s0 - 5; s <= s0 + lenP + 5; s += 1) {
       const [x, z, dx, dz] = along(track, s), px = x - dz * side * 3.4, pz = z + dx * side * 3.4, base = yAt(track, s), k = Math.min(1, Math.max(0, Math.min(s - (s0 - 5), s0 + lenP + 5 - s) / 5));
       deckPts.push([px, pz, base + 0.02 + H * k]);
-      if (track.elevated) batch.box('concrete', px + dx * 0.5, base - 0.3, pz + dz * 0.5, dx, dz, 0.52, 0.3, 1.7, { bottom: true });       // an elevated station extends the deck under the platform
+      if (elevated) batch.box('concrete', px + dx * 0.5, base - 0.3, pz + dz * 0.5, dx, dz, 0.52, 0.3, 1.7, { bottom: true });       // an elevated station extends the deck under the platform
       if (s < s0 || s >= s0 + lenP) { if (s < s0 + lenP + 5) { const nx2 = along(track, s + 1)[0] - x, nz2 = along(track, s + 1)[1] - z; batch.box('platform', px + nx2 / 2, base + (H * k) / 2 + 0.02, pz + nz2 / 2, dx, dz, 0.52, Math.max(0.03, H * k / 2 + 0.02), 1.6, { bottom: true }); } continue; }   // ramps at both ends
       batch.box('platform', px + dx * 0.5, base + H / 2, pz + dz * 0.5, dx, dz, 0.52, H / 2, 1.6, { bottom: true });
       // The platform's sides are laid in courses of concrete block (bed joints, and upright joints staggered row by row), under a nosing slab that overhangs the track
@@ -402,7 +462,7 @@ export function buildRails(scene, preset, surface) {
       if (R === Math.round(lenP * 0.68)) { batch.box('pole', px - dz * side * 1.2, topY + 1.3, pz + dx * side * 1.2, dx, dz, 0.035, 1.3, 0.035); surface.solids.as('pole').segment(px - dz * side * 1.2, pz + dx * side * 1.2, px - dz * side * 1.2 + 0.01, pz + dx * side * 1.2, 0.07, 2.6, topY); batch.box('clock', px - dz * side * 1.2, topY + 2.75, pz + dx * side * 1.2, dx, dz, 0.3, 0.3, 0.06, { bottom: true }); }   // clock
     }
     surface.addPlatform(deckPts, 3.2, 'platform');                                   // a platform can be walked onto (one up on a viaduct is reached by its stairs)
-    if (track.elevated) {
+    if (elevated) {
       // The station building of a station on a viaduct is the space under its platform, walled in: a base course, a long band of glazing with slim
       // mullions, a coloured fascia over it, pale panels up to the slab, and a door every dozen metres. It is left open wherever a road or a path goes
       // through under the tracks, where a building already stands, and where the viaduct is too low to stand under.
@@ -512,7 +572,7 @@ export function buildRails(scene, preset, surface) {
 
   // --- Trains: three cars run along the track and stop briefly at a station. Direction follows the map's line direction (so double track runs both ways) ---
   const trains = [], carLen = 14, cars = 3;
-  const runnable = tracks.filter(t => t.length > 60).sort((a, b) => (stations.some(st => st.track === b) - stations.some(st => st.track === a)) || b.length - a.length);
+  const runnable = tracks.filter(t => t.length > 60 && !t.service && !t.closed && !t.blockedA && !t.blockedB).sort((a, b) => (stations.some(st => st.track === b) - stations.some(st => st.track === a)) || b.length - a.length);
   if (runnable.length) {
     const night = Boolean(preset.mood.night) || preset.conditions?.time === 'evening';
     // The picture of one side of a car (1024 × 256 for 13.5 m × 2.55 m): stainless body with pressed lines, three double doors with their own windows,
@@ -679,8 +739,8 @@ export function buildRails(scene, preset, surface) {
       train.head = head; train.way = run || train.single || terminal ? way : train.way; train.moving = run ? !standing : !(tau >= tStop && tau < tStop + dwell) && head < to - 0.01;
       train.front = way > 0 ? head : L - head; train.dirNow = way;                     // where the front is, measured along the track
       train.cars.forEach((car, k) => {
-        const q = head - k * carLen - carLen / 2, s = way > 0 ? q : L - q, on = s > 1 && s < L - 1, mover = train.movers[k];
-        car.visible = on; mover.off = !on || (track.elevated && track.lift[index(track, s)] > 2.5);   // a train up on a viaduct does not hit people walking underneath
+        const q = head - k * carLen - carLen / 2, s = way > 0 ? q : L - q, on = s > (track.edgeA?-carLen/2:1) && s < (track.edgeB?L+carLen/2:L-1), mover = train.movers[k];
+        car.visible = on; mover.off = !on || s<0 || s>L || raisedAt(track,s,2.5);   // a train up on a viaduct does not hit people walking underneath
         if (!on) return;
         const [x, z, dx, dz] = along(track, s);
         const reach = carLen * 0.32, yFront = yAt(track, s + reach * way), yBack = yAt(track, s - reach * way);     // on a slope the body tilts, from the heights of the front and rear bogies
@@ -711,10 +771,12 @@ export function buildRails(scene, preset, surface) {
   // For programs that use the town from outside: the state of every level crossing, read at any moment. `down` goes from 0 (open) to 1 (arms level);
   // `closed` is true while the gates block the way; `warning` is true from the first flash of the lamps.
   group.userData.crossingStates = () => crossings.map((c, id) => ({ id, x: c.x, z: c.z, down: c.down, closed: c.gates.some(g => !g.off), warning: c.down > 0 || c.gates.some(g => !g.off), decks: c.decks }));   // decks: the panels one can walk and drive on, each a strip along a track from (ax, az) to (bx, bz), `half` wide to each side, its top at height `top`
+  group.userData.soundAt = (x,y,z) => passingRail(trains,crossings,x,y,z);
   group.userData.crossingData = () => crossings;
   group.userData.crossingList = crossings.map(c => [c.x, c.z]); group.userData.stationGates = gateSpots; group.userData.stationStairs = stairsBuilt; group.userData.stationList = stations.map(st => { const [x, z, dx, dz] = along(st.track, st.s); return [x, z, dx, dz, st.side]; });   // for tools that want to look at them
   group.userData.crossings = crossings.length; group.userData.stations = served.length; group.userData.platforms = stations.length; group.userData.trains = trains.length; group.userData.trainList = trains;
   group.userData.viaducts = tracks.filter(t => t.elevated).length;
+  group.userData.routeReport=()=>tracks.map(t=>({length:t.length,points:t.pts.map((p,i)=>[p[0],t.ys[i],p[1],t.lift[i]]),edgeA:t.edgeA,edgeB:t.edgeB,blockedA:!!t.blockedA,blockedB:!!t.blockedB,service:!!t.service,runnable:runnable.includes(t)}));
   return group;
 }
 

@@ -29,7 +29,7 @@ export function packDeltas(attributes,count){
   return {ids,pixels,width,height,active};
 }
 
-export function installSparseMorph(root,T){
+export function installSparseMorph(root,T,atlas=null){
   const shared=new Set(),seen=new Set();
   root.traverse(o=>{
     if(!o.isMesh)return;
@@ -46,14 +46,14 @@ export function installSparseMorph(root,T){
     const count=g.attributes.position.count, n=attrs.position?.length;
     if(!n || n<4 || n>48 || count<32000 || weights?.length!==n ||
        !g.morphTargetsRelative || Object.keys(attrs).length!==1)return;
-    const packed=packDeltas(attrs.position,count);
+    const packed=atlas || packDeltas(attrs.position,count);
     if(!packed)return;
     const {pixels,width,height,ids}=packed;
     const tex=new T.DataTexture(pixels,width,height,T.RGBAFormat,T.FloatType);
     tex.needsUpdate=true;
     const patch=mat=>{
       const prior=mat.onBeforeCompile, key=mat.customProgramCacheKey();
-      mat.customProgramCacheKey=()=>key+'-packed-delta-'+n;
+      mat.customProgramCacheKey=()=>key+'-packed-delta-'+n+'-'+!!packed.compact;
       mat.onBeforeCompile=(s,r)=>{
         prior.call(mat,s,r);
         s.uniforms.deltaAtlas={value:tex};
@@ -63,11 +63,21 @@ export function installSparseMorph(root,T){
           uniform float deltaWeights[${n}];
         `+s.vertexShader.replace('#include <morphtarget_vertex>',`
           if(deltaRow>0.){
+            ${packed.compact?`
+            int row=int(deltaRow)-1;
+            vec4 entry=texelFetch(deltaAtlas,ivec2(row%1024,row/1024),0);
+            int size=int(entry.w)/64;
+            transformed+=entry.xyz*deltaWeights[int(entry.w)%64];
+            for(int j=1;j<size;j++){
+              int p=row+j;
+              entry=texelFetch(deltaAtlas,ivec2(p%1024,p/1024),0);
+              transformed+=entry.xyz*deltaWeights[int(entry.w)%64];
+            }`:`
             int row=(int(deltaRow)-1)*${n};
             for(int j=0;j<${n};j++){
               int p=row+j;
               transformed+=texelFetch(deltaAtlas,ivec2(p%1024,p/1024),0).xyz*deltaWeights[j];
-            }
+            }`}
           }`);
       };
       mat.needsUpdate=true;
@@ -78,7 +88,9 @@ export function installSparseMorph(root,T){
     const depth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking});
     o.customDepthMaterial=depth;
     patch(o.material);patch(depth);
-    dispose.push(()=>{tex.dispose();depth.dispose();g.dispose();o.material.dispose();});
+    // This extra texture is bound only through shader uniforms. The
+    // geometry and both materials are released with the avatar scene.
+    dispose.push(()=>tex.dispose());
   });
   return ()=>{for(const release of dispose)release();};
 }

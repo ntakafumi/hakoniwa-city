@@ -1,3 +1,6 @@
+import {scramble} from './landmarks/scramble.js';
+import {oceanDatum} from './coast.js';
+import {formalPools,levelBasins} from './landmarks/basins.js';
 // Decides the surface classes, the carving of the terrain, the bridges and the walkable places from a scene spec.
 // Both the look (world.js) and collision (play.js) use this, so they cannot disagree.
 // Depends on neither the DOM nor three.js.
@@ -61,8 +64,10 @@ export function buildSurface(scene, preset, { cell = 0.5, step = 2 } = {}) {
   for (const r of scene.roads) if (r.kind === 'rail' && !r.bridge && !r.tram) strokeLine(grid, r.points, 5.4, C.RAIL, v => v === C.SIDEWALK);
   const ordered = scene.roads.map((r, i) => i).sort((a, b) => ROAD_CODE[scene.roads[a].kind] - ROAD_CODE[scene.roads[b].kind]);
   for (const i of ordered) { const r = scene.roads[i], code = ROAD_CODE[r.kind]; if (r.tram) { strokeLine(grid, r.points, 3, C.FOOTPATH, v => v === 0); continue; } strokeLine(grid, r.points, r.width, code, v => v < code || v === C.SIDEWALK && (code > C.STEPS || code === C.RAIL)); }   // a railway beats the sidewalk of the road beside it (so sidewalk trees do not stand on the track)
+  const apron=scramble(scene);
+  if(apron)fillPolygon(grid,[apron.ring],C.STREET,v=>v!==C.RAIL&&v!==C.STEPS);
   for (let i = 0; i < grid.data.length; i++) if (wet.data[i]) grid.data[i] = C.WATER;
-  for (const b of scene.buildings) fillPolygon(grid, b.rings, C.BUILDING);
+  for (const b of scene.buildings) if(!b.roofOnly) fillPolygon(grid, b.rings, C.BUILDING);
 
   // 3) Terrain. The elevation grid is refined to a step-metre spacing, then the ground under water is carved
   const n = Math.round(size / step) + 1, orig = new Float32Array(n * n), vx0 = c => c * step - half;
@@ -137,6 +142,7 @@ export function buildSurface(scene, preset, { cell = 0.5, step = 2 } = {}) {
     // metres around it. Roads keep their own height where the two meet.
     const tH = new Float32Array(n * n).fill(NaN), tW = new Float32Array(n * n);
     for (const b of scene.buildings) {
+      if(b.roofOnly) continue;
       const ring = b.rings?.[0]; if (!ring || ring.length < 3 || b.style?.hide) continue;
       const hs = ring.map(([x, z]) => at0(x, z)).sort((p, q) => p - q), base = hs[Math.floor(hs.length / 2)];
       if (hs[hs.length - 1] - hs[0] < 0.25) continue;                                                   // already level enough
@@ -212,6 +218,7 @@ export function buildSurface(scene, preset, { cell = 0.5, step = 2 } = {}) {
         for (const i of body) level[i] = low; } } }
   const heights = orig.slice(), waterLevel = new Float32Array(n * n).fill(NaN);
   const drop = preset.water.drop, depth = preset.water.depth;
+  const ocean=oceanDatum(scene,scene.water,grid,n,step,half,wetV,level,drop);
   for (let i = 0; i < n * n; i++) if (wetV[i]) {
     waterLevel[i] = level[i] - drop;
     // The bed is shallow for the first metre and a half from the bank and only then goes down: a narrow canal stays a shallow trough, so the ground
@@ -292,6 +299,8 @@ export function buildSurface(scene, preset, { cell = 0.5, step = 2 } = {}) {
     for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const rr = r + dr, cc = c + dc; if (rr >= 0 && rr < n && cc >= 0 && cc < n && wetV[rr * n + cc]) top = Math.max(top, waterLevel[rr * n + cc]); }
     if (top > -Infinity) heights[i] = Math.max(heights[i], top + 0.18);
   }
+  const basins=formalPools(scene);
+  if(basins.size)levelBasins(basins,{orig,heights,wetV,waterLevel,n,step,half});
   // spread the water level two cells onto the bank, for the water mesh
   const sheet = waterLevel.slice();
   for (let pass = 0; pass < 2; pass++) {
@@ -350,19 +359,33 @@ export function buildSurface(scene, preset, { cell = 0.5, step = 2 } = {}) {
   // 4) Bridges. A deck over each stretch of road that passes over water
   // deck: the number of the bridge over that cell. Where bridges overlap, the later one is kept in deck2
   const deck = new Grid(size, cell, Uint16Array), deck2 = new Grid(size, cell, Uint16Array), bridges = [];
+  // Keep the common one/two-level case dense. Store intermediate floors
+  // only where three or more decks overlap (including stair landings).
+  const extraDecks=new Map();
   // Write the shape of a bridge or platform into the cells. Ends are cut straight, not rounded (otherwise you could stand on an "invisible floor" beyond the end of a pier)
   const strokeDeck = (points, width, id) => {
-    strokeLine(deck, points, width, id, v => v === 0); strokeLine(deck2, points, width, id);
+    const ends=new Set();
     const r = width / 2 + cell;
     for (const [end, next] of [[points[0], points[1]], [points.at(-1), points.at(-2)]]) {
       const ux = end[0] - next[0], uz = end[1] - next[1], len = Math.hypot(ux, uz) || 1;
       for (let x = end[0] - r; x <= end[0] + r; x += cell) for (let z = end[1] - r; z <= end[1] + r; z += cell) {
         if (Math.abs(x) >= half || Math.abs(z) >= half || ((x - end[0]) * ux + (z - end[1]) * uz) / len <= 0.1) continue;
         const i = grid.index(x, z);
-        if (deck.data[i] === id) deck.data[i] = 0;
-        if (deck2.data[i] === id) deck2.data[i] = 0;
+        ends.add(i);
       }
     }
+    // Clip before inserting. A trimmed end must not erase another floor.
+    strokeLine(deck,points,width,id,null,i=>{
+      if(ends.has(i)||deck2.data[i]===id)return;
+      const first=deck.data[i],last=deck2.data[i];
+      if(!first)deck.data[i]=id;
+      else if(last!==first){
+        const middle=extraDecks.get(i);
+        if(middle)middle.push(last);
+        else extraDecks.set(i,[last]);
+      }
+      deck2.data[i]=id;
+    });
   };
   for (const [roadIndex, { samples, spans }] of spansOf) {
     const road = scene.roads[roadIndex];
@@ -447,12 +470,15 @@ export function buildSurface(scene, preset, { cell = 0.5, step = 2 } = {}) {
       if (sm.some(q => Math.abs(q[0]) >= half - 1 || Math.abs(q[1]) >= half - 1)) return;                                   // one that runs off the edge of the town is left alone
       const overRail = sm.some(q => rails.some(r => distTo(r.points, q[0], q[1]) < 1.6)), overRoad = sm.some(q => q[4] > 3 && q[4] < L - 3 && drives.some(r => distTo(r.points, q[0], q[1]) < r.width / 2 - 0.5));
       pieces.push({ road, roadIndex, sm, L, overRail, overRoad, group: pieces.length }); });
-    const touches = (a, b) => [a.sm[0], a.sm.at(-1)].some(e => b.sm.some(q => Math.hypot(q[0] - e[0], q[1] - e[1]) < 1.8));
+    // A projected intersection is not a landing between different bridge levels.
+    const touches = (a, b) => (a.road.bridgeLayer||1)===(b.road.bridgeLayer||1) && [a.sm[0], a.sm.at(-1)].some(e => b.sm.some(q => Math.hypot(q[0] - e[0], q[1] - e[1]) < 1.8));
     const find = p => { while (p.group !== pieces[p.group].group) p = pieces[p.group]; return p.group; };
     for (let i = 0; i < pieces.length; i++) for (let j = i + 1; j < pieces.length; j++) if (touches(pieces[i], pieces[j]) || touches(pieces[j], pieces[i])) { const a = find(pieces[i]), b = find(pieces[j]); if (a !== b) pieces[b].group = a; }
     const groups = new Map(); for (const p of pieces) { const g = find(p); (groups.get(g) || groups.set(g, []).get(g)).push(p); }
     for (const list of groups.values()) { const flat = list.filter(p => p.road.kind !== 'steps'); if (!flat.length || !list.some(p => p.overRail || p.overRoad)) continue;
       let level = -Infinity; for (const p of flat) for (const q of p.sm) { const h = heightAt(q[0], q[1]); level = Math.max(level, h + 3.6); if (rails.some(r => distTo(r.points, q[0], q[1]) < 3)) level = Math.max(level, h + 6.6); else if (drives.some(r => distTo(r.points, q[0], q[1]) < r.width / 2)) level = Math.max(level, h + 5.2); }
+      // Layer specifies order, not a surveyed height. Reserve pedestrian clearance.
+      level += Math.min(4, (flat[0].road.bridgeLayer||1)-1) * 3.2;
       // One short piece on its own, with no steps mapped at either end and no building to enter, cannot be a footbridge: there is no room to climb to
       // the deck and come down again (it would stand as a tent over the road). It is the footway of a road bridge, or a crossing drawn as a bridge:
       // it stays on the ground.
@@ -493,10 +519,14 @@ export function buildSurface(scene, preset, { cell = 0.5, step = 2 } = {}) {
   const deckFor = (i, x, z, y, h) => {
     let best = NaN;
     const a = deck.data[i], b = deck2.data[i];
-    for (const id of a === b ? [a] : [a, b]) {
-      if (!id) continue;
+    if(!a)return NaN;
+    const middle=a===b?null:extraDecks.get(i);
+    const count=a===b?1:2+(middle?.length||0);
+    for(let j=0;j<count;j++){
+      const id=j===0?a:j===1?b:middle[j-2];
       const dy = deckHeight(id, x, z);
-      if (!(y == null || y >= dy - 1.6 || dy - h < 1.9)) continue;
+      // Walk up a ramp in small steps without snapping to a higher walkway.
+      if (y != null && y < dy - (decks[id-1].deck ? 0.65 : 1.6)) continue;
       if (Number.isNaN(best) || (y == null ? dy > best : Math.abs(dy - y) < Math.abs(best - y))) best = dy;
     }
     return best;
@@ -592,14 +622,57 @@ export function buildSurface(scene, preset, { cell = 0.5, step = 2 } = {}) {
     return null;
   };
   const spawn = (policy = 'free') => {
-    const road = v => v >= C.PROMENADE && v <= C.STREET;
-    const open = (x, z) => road(grid.at(x, z)) && !deck.at(x, z) && !solids.hit(x, z, null, 2.2) && roomy(x, z, policy);   // prefer a clear place that is easy to run from
-    for (const test of [open, (x, z) => road(grid.at(x, z)) && !deck.at(x, z) && roomy(x, z, policy), (x, z) => roomy(x, z, policy), (x, z) => canWalk(x, z, null, policy)]) {
+    // Look for a nearby walkable approach before searching the whole square
+    // for a carriageway. Otherwise a castle or park can start 200 m away.
+    const limit=Math.min(96,half-2);
+    let best=null,cost=Infinity;
+    for(let r=0;r<=limit && r<=cost;r+=1.5){
+      const count=Math.max(1,Math.ceil(Math.PI*r*1.55));
+      for(let k=0;k<count;k++){
+        const angle=k*2*Math.PI/count,x=r*Math.cos(angle),z=r*Math.sin(angle);
+        const idx=grid.index(x,z),kind=grid.data[idx];
+        const path=kind===C.PROMENADE||kind===C.SIDEWALK||kind===C.PLAZA||kind===C.FOOTPATH;
+        if(!path)continue;
+        if(deck.data[idx]||deck2.data[idx]||railZone.data[idx]||wet.data[idx]||!canWalk(x,z,null,policy))continue;
+        const bias=kind===C.PLAZA?0:kind===C.PROMENADE?6:18;
+        if(r+bias>=cost)continue;
+        const grade=Math.hypot(heightAt(x+1,z)-heightAt(x-1,z),heightAt(x,z+1)-heightAt(x,z-1))*.5;
+        // A break in a guardrail is walkable but makes an awkward start.
+        // Prefer the inside of the same pavement to the kerb or rail edge.
+        let margin=0;
+        if(kind===C.SIDEWALK){
+          for(let j=0;j<8;j++){
+            const angle=j*Math.PI/4;
+            const u=x+.87*Math.cos(angle),v=z+.87*Math.sin(angle);
+            if(grid.at(u,v)!==C.SIDEWALK || solids.hit(u,v,null,.17))margin+=1.27;
+          }
+        }
+        // The centre line of a mapped path can run along a shop window.
+        // Penalise wall-adjacent points without excluding narrow alleys.
+        // Leave an unobstructed start unchanged, including its tie order.
+        if (r+bias+margin>=cost) continue;
+        for(let j=0;j<8;j++){
+          const a=j*Math.PI/4, u=x+1.32*Math.cos(a), v=z+1.32*Math.sin(a);
+          if(grid.at(u,v)===C.BUILDING || railZone.at(u,v) || wet.at(u,v))margin+=3.6;
+        }
+        const score=r+bias+Math.min(22,grade*36)+(solids.hit(x,z,null,1.38)?4:0)+margin;
+        if(score<cost && roomy(x,z,policy)){cost=score;best=[x,z];}
+      }
+    }
+    if(best)return best;
+    // Free exploration permits crossing a street, but it is not an arrival point.
+    const safeSpawn=(x,z)=>{
+      const i=grid.index(x,z), k=grid.data[i];
+      return !railZone.data[i] && !wet.data[i] && !deck.data[i] && !deck2.data[i] &&
+        (k===C.LOT || k===C.GRASS || k===C.SAND || k===C.PLAY || k===C.PLAZA ||
+         k===C.FOOTPATH || k===C.SIDEWALK || k===C.PROMENADE);
+    };
+    for (const test of [(x,z)=>roomy(x,z,policy), ()=>true]) {
       for (let radius = 0; radius < half - 2; radius += 2) {
         const count = Math.max(1, Math.ceil(Math.PI * radius));
         for (let k = 0; k < count; k++) {
           const a = k / count * 2 * Math.PI, x = radius * Math.cos(a), z = radius * Math.sin(a);
-          if (test(x, z) && canWalk(x, z, null, policy)) return [x, z];
+          if (safeSpawn(x,z) && test(x, z) && canWalk(x, z, null, policy)) return [x, z];
         }
       }
     }
@@ -607,7 +680,7 @@ export function buildSurface(scene, preset, { cell = 0.5, step = 2 } = {}) {
   };
 
   const waterAt = (x, z) => sample(sheet, x, z);                        // water level around here (NaN if there is no water)
-  return { size, half, cell, grid, wet, deck, deck2, decks, block, solids, bridges, deckHeight, waterAt, roomy, nearestFree, addPlatform,
-    terrain: { n, step, heights, original: orig, waterLevel, sheet, wetV },
+  return { size, half, cell, grid, apron, wet, formalPools:basins, deck, deck2, decks, block, solids, bridges, deckHeight, waterAt, roomy, nearestFree, addPlatform,
+    terrain: { n, step, heights, original: orig, waterLevel, sheet, wetV, ...(ocean?{ocean}:{}) },
     heightAt, originalAt, groundAt, canWalk, spawn, classAt: (x, z) => grid.at(x, z), cell, grid, stepOfHeights: step, railAt: (x, z) => railZone.at(x, z) === 1, underViaduct: (x, z) => viaductZone.at(x, z) === 1 };
 }

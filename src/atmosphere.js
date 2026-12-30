@@ -1,3 +1,5 @@
+import { moonPosition } from './moon.js';
+import { sunForHour, lightHour } from './solar.js';
 // Time of day, weather and season. This only makes a derived preset with some values rewritten,
 // so the rules of the look (how buildings and roads are made) are untouched. Rain and snow particles are made here too.
 import * as THREE from 'three';
@@ -59,26 +61,84 @@ export function timeAt(hour, mood) {
   return out;
 }
 
+// Map the ephemeris to sky colours, keeping civil time for trains and people.
+// The original artistic clock remains available for samples and old API clients.
+export function lightingAt(hour, mood, solar) {
+  const sun=sunForHour(solar,hour);
+  if (!sun) return timeAt(hour,mood);
+  const paletteHour=lightHour(sun);
+  const T=timeAt(paletteHour,mood);
+  // Blend both sides of the palette around local solar noon and midnight.
+  // A winter sun low in the sky is not evidence of evening rush hour.
+  const noon=Math.abs(sun.hourAngle);
+  const pair=.5*(1-THREE.MathUtils.smoothstep(Math.min(noon,180-noon),0,28));
+  if(pair>0) {
+    const other=timeAt(lightHour(sun,sun.hourAngle>=0),mood);
+    for(const key of ['sunColor','skyTop','skyHorizon','ambientSky','ambientGround','fog'])
+      T[key]=mix(T[key],other[key],pair);
+    for(const key of ['sunIntensity','ambientIntensity','exposure'])
+      T[key]+=pair*(other[key]-T[key]);
+  }
+  T.solar=sun;
+  T.moon=moonPosition(solar.center,sun);
+  T.paletteHour=paletteHour;
+  T.sunDirection=sun.direction;
+  T.night=sun.altitude<=-6;
+  T.phase=T.night?'night':(sun.altitude>=12 || (sun.altitude>0 && noon<=27))?'day':sun.hourAngle<0?'morning':'evening';
+  const altitude=Math.max(0,sun.altitude);
+  // Longer optical paths attenuate low sunlight. Never light the scene from below.
+  T.sunIntensity*=1-Math.exp(-altitude/6);
+  if (sun.altitude<0 && !T.night) {
+    const dusk=THREE.MathUtils.smoothstep(-sun.altitude,0,6);
+    T.ambientSky=mix(T.ambientSky,'#8296cc',dusk);
+    T.ambientGround=mix(T.ambientGround,'#3a4462',dusk);
+  }
+  return T;
+}
+
 // Returns a rewritten preset from conditions = { time, weather, season } (the original preset is not changed).
-export function applyConditions(preset, { time = 'day', weather = 'clear', season = 'spring' } = {}) {
-  const p = structuredClone(preset), mood = p.mood, hour = hourOf(time), phase = phaseOf(hour), W = WEATHER_RULES[weather] || {}, S = SEASON_RULES[season] || {};
+export function applyConditions(preset, { time = 'day', weather = 'clear', season = 'spring', seasonAuto=false, solar = null } = {}) {
+  const p = structuredClone(preset), mood = p.mood, hour = hourOf(time), T = lightingAt(hour,mood,solar), phase=T.phase || phaseOf(hour), W = WEATHER_RULES[weather] || {}, S = SEASON_RULES[season] || {};
   p.baseMood = structuredClone(mood);                                       // used when only the time is moved (while the slider is dragged)
-  const T = timeAt(hour, mood);
+  const paletteHour=T.paletteHour ?? hour;
   p.conditions = { time: phase, hour, weather, season, sunFactor: W.sun ?? 1, ambientFactor: W.ambient ?? 1 };
+  if (T.solar) {
+    p.solarSettings=structuredClone(solar);
+    p.conditions.solar=T.solar;
+    p.conditions.moon=T.moon;
+    p.conditions.zone=solar.zone || null;
+    p.conditions.paletteHour=paletteHour;
+  }
   time = phase;
+  // Transition through autumn across latitude bands. This is an appearance
+  // estimate, not an observation of a particular species, park or climate.
+  let foliage=1;
+  if (T.solar && seasonAuto && season==='autumn') {
+    const lat=solar.center[0] ?? solar.center.lat;
+    const d=new Date(solar.date.slice(0,4)+'-01-01T00:00:00Z');
+    const localDay=(Date.parse(solar.date)-d.getTime())/86400000;
+    const a=(localDay+(lat<0?183:0)+365)%365;
+    const mid=THREE.MathUtils.clamp(313-(Math.abs(lat)-35)*2.25,253,330);
+    foliage=THREE.MathUtils.smoothstep(a,mid-36,mid+19);
+    p.conditions.foliage=foliage;
+  }
   // season
   for (const [name, spec] of Object.entries(p.trees.species)) {
-    if (S[name]) spec.leaves = S[name];
+    if (S[name]) {
+      const green=SEASON_RULES.summer[name]||spec.leaves;
+      spec.leaves = foliage===1 ? S[name] : S[name].map((color,i)=>
+        mix(green[i%green.length],color,THREE.MathUtils.clamp(foliage*(.78+.14*(i%3)),0,1)));
+    }
     else if (S.leafShift && spec.shape !== 'cone' && spec.shape !== 'pads') spec.leaves = mixAll(spec.leaves, ...S.leafShift);
     if (S.bare && S[name]) spec.bare = S.bare;                                 // deciduous trees in winter keep only their branches
   }
-  if (S.grass) for (const key of ['grass', 'wood', 'farm']) p.ground[key] = mix(p.ground[key], ...S.grass);
+  if (S.grass) for (const key of ['grass', 'wood', 'farm']) p.ground[key] = mix(p.ground[key], S.grass[0], S.grass[1]*foliage);
   // time of day
   for (const key of ['sunDirection', 'sunColor', 'skyTop', 'skyHorizon', 'fog', 'ambientSky', 'ambientGround', 'night', 'exposure']) if (T[key] != null) mood[key] = T[key];
   if (T.sunIntensity != null) mood.sunIntensity = T.sunIntensity; else mood.sunIntensity *= T.sun ?? 1;
   if (T.ambientIntensity != null) mood.ambientIntensity = T.ambientIntensity; else mood.ambientIntensity *= T.ambient ?? 1;
   if (T.clouds != null) mood.clouds = T.clouds;
-  if (hour > 4.8 && hour < 8.6) mood.fogDensity *= 1 + 1.6 * Math.min(1, (8.6 - hour) / 1.5);          // morning mist
+  if (paletteHour > 4.8 && paletteHour < 8.6) mood.fogDensity *= 1 + 1.6 * Math.min(1, (8.6 - paletteHour) / 1.5);          // morning mist
   // weather
   mood.sunIntensity *= W.sun ?? 1; mood.ambientIntensity *= W.ambient ?? 1; mood.fogDensity *= W.fogScale ?? 1;
   if (W.gray) {
@@ -87,8 +147,8 @@ export function applyConditions(preset, { time = 'day', weather = 'clear', seaso
     mood.sunColor = mix(mood.sunColor, '#dfe4ea', W.gray * 0.7);
   }
   if (W.clouds && !mood.night) mood.clouds = W.clouds;
-  mood.cloudColor = W.gray ? (mood.night ? '#3a4158' : '#e6e8ea') : mood.night ? '#3a4466' : time === 'evening' ? '#ffd9c0' : '#ffffff';
-  mood.wet = Boolean(W.wet); mood.precipitation = W.precipitation || ''; mood.rainbow = Boolean(W.rainbow) && !mood.night;
+  mood.cloudColor = W.gray ? (mood.night ? '#3a4158' : '#e6e8ea') : mood.night ? '#3a4466' : T.solar ? mix('#ffffff','#ffd9c0',1-THREE.MathUtils.smoothstep(T.solar.altitude,3,12)) : time === 'evening' ? '#ffd9c0' : '#ffffff';
+  mood.wet = Boolean(W.wet); mood.precipitation = W.precipitation || ''; mood.rainbow = Boolean(W.rainbow) && !mood.night && (!T.solar || T.solar.aboveHorizon);
   if (W.groundDark) for (const key of Object.keys(p.ground)) p.ground[key] = mix(p.ground[key], '#20262b', W.groundDark);
   if (W.cover) {                                                               // snow cover
     const white = '#f3f6f8';
@@ -200,4 +260,14 @@ export function buildGlows(points, physical=false) {
   pools.name = 'Lamp pools'; pools.frustumCulled = false;
   const group = new THREE.Group(); group.name = 'Lamp light'; group.add(glow, pools);
   return group;
+}
+
+// Lighting can be repainted in place while the same surfaces, vegetation
+// and window/traffic regime are in use. Otherwise repopulate the world.
+export function sameLightingScene(a,b) {
+  if(!a?.conditions || !b?.conditions)return false;
+  const x=a.conditions,y=b.conditions;
+  return a.architecturalDetail===b.architecturalDetail && a.showShopNames===b.showShopNames &&
+    !!a.mood.night===!!b.mood.night && x.time===y.time && x.weather===y.weather &&
+    x.season===y.season && (x.foliage??1)===(y.foliage??1);
 }

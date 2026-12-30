@@ -6,7 +6,7 @@ import * as THREE from 'three';
 
 // Linear light, in metres. Rasterise once for a town, so that adding a street
 // lamp never adds another render pass or a shadow map.
-export function streetLight(ground, lots, heads, size, night, surface) {
+export function streetLight(ground, lots, heads, size, night, surface, sillLights=[]) {
   const canvas=document.createElement('canvas');
   const n=Math.min(2048,Math.ceil(size*4));
   canvas.width=canvas.height=n;
@@ -73,6 +73,50 @@ export function streetLight(ground, lots, heads, size, night, surface) {
       pool(lamp,.48,r,reach,0,tint,(home?.53:flats?.60:.36)*k);
       pool(lamp,.2,r*.51,reach*.34,0,tint,.3*k);
       if(flats||lot.recessed)for(const u of [-.63,.63])pool(u,1.12,.54,1.65,0,tint,.22*k);
+      // Project the doorway onto the existing light field. The lot clip
+      // above stops the beam at water and opposing buildings.
+      if (kind === 'shop') {
+        const half = Math.min(f.len * .36, lot.recessed ? .88 : 1.04);
+        const length = Math.min(reach + .75, 3.65 * (profile?.depth ?? 1));
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(center-half, 0); ctx.lineTo(center+half, 0);
+        ctx.lineTo(center+half*1.85, length); ctx.lineTo(center-half*1.85, length);
+        ctx.closePath(); ctx.clip();
+        pool(center, .62, half*1.82, length, 0, tint, .41*k);
+        ctx.restore();
+        // Glazing either side of the doorway. Keep a gap behind each
+        // pier and soften the wash as it reaches the kerb. Bake once.
+        if (lot.recessed && f.len>4.2) {
+          const wing=Math.min(3.8,f.len*.5-half-.22);
+          const bays=Math.max(1,Math.round(wing/1.45));
+          const pitch=wing/bays;
+          for(const side of [-1,1])for(let i=0;i<bays;i++){
+            const at=center+side*(half+.12+(i+.5)*pitch);
+            pool(at,.22,.54*pitch,1.28,0,tint,.29*k);
+            pool(at,.8,.79*pitch,1.94,0,tint,.105*k);
+          }
+        }
+        if (lot.lanternOffset != null) {
+          const u = center + lot.lanternOffset;
+          pool(u, .58, 1.22, 1.84, 0, '255,83,28', .53*k);
+          pool(u, 1.26, .64, 2.12, 0, '255,116,45', .23*k);
+        }
+      }
+      // Diffuse spill from a glazed room, within the existing obstruction
+      // mask. The recess cuts off oblique light at both jambs.
+      if(kind==='shop' && lot.displayDepth!=null && f.len>2.6){
+        const bays=Math.max(2,Math.min(10,Math.round(f.len/1.8)));
+        const pitch=f.len/bays, beam=1/(1+lot.displayDepth*.65);
+        for(let i=0;i<bays;i++){
+          const u=center+(i-(bays-1)*.5)*pitch;
+          // Split the same light budget between the threshold and a
+          // softer wash outside. The shared obstruction clip stays active.
+          const split=.36*beam;
+          pool(u,1.58,Math.min(2.8,pitch*1.14),2.7*beam,0,tint,.24*k*beam*(1.-split));
+          pool(u,.39,Math.min(1.24,pitch*.46),1.34*beam,0,tint,.24*k*beam*split);
+        }
+      }
       if(frontage){
         const count=Math.min(8,Math.max(1,Math.round(f.len/2.6)));
         for(let j=0;j<count;j++){
@@ -82,6 +126,28 @@ export function streetLight(ground, lots, heads, size, night, surface) {
       }
       ctx.restore();
     }
+  }
+  // Only lit ground-floor panes. Bake in facade coordinates so side
+  // windows can illuminate a passage independently of the entrance.
+  for(const [[x,y,z],[nx,,nz],w,h,cool] of sillLights){
+    const sill=y-surface.heightAt(x,z);
+    if(sill<-.2 || sill>1.9)continue;
+    const width=Math.min(2.6,w*.56+.34), reach=Math.min(3.8,1.65+.76*h);
+    const power=(night?.46:.29)*Math.min(1,w*h*.42)/(1+.36*Math.max(0,sill));
+    ctx.save();ctx.transform(nz,-nx,nx,nz,x,z);
+    ctx.beginPath();ctx.moveTo(-width,0);
+    for(let j=-4;j<=4;j++){
+      const u=j*width*.25;
+      let t=.24;
+      for(;t<reach;t+=.3){
+        const px=x+u*nz+t*nx,pz=z-u*nx+t*nz;
+        if(surface.classAt(px,pz)===C.BUILDING||surface.wet.at(px,pz))break;
+      }
+      ctx.lineTo(u,t-.18);
+    }
+    ctx.lineTo(width,0);ctx.closePath();ctx.clip();
+    pool(0,.48,width,reach,0,cool?'219,232,255':'255,202,133',power);
+    ctx.restore();
   }
   const map=new THREE.CanvasTexture(canvas);
   map.flipY=false;
@@ -146,7 +212,7 @@ export function groundContact(ground){
 // Preserve each GLB's maps, metalness and exposure controls. Approximate
 // broad reflected light for rough surfaces whose environment is nearly black.
 export function characterFill(playerMatrix){
-  const active={value:0}, light={value:null}, span={value:1};
+  const active={value:0}, light={value:null}, lamps={value:null}, span={value:1};
   const installed=new WeakSet();
   let scaleFactor=1,tracked=null,feet=[];
   const point=new THREE.Vector3();
@@ -184,10 +250,8 @@ export function characterFill(playerMatrix){
     }
   }
   let releaseMorph=null;
-  function install(root, height=1.7){
-    releaseMorph?.();
+  function install(root, height=1.7,atlas=null){
     const scale={value:Math.max(.01,height/1.7)};
-    scaleFactor=scale.value;
     root.traverse(obj=>{
       if(!obj.isMesh)return;
       for(const mat of [obj.material].flat()){
@@ -200,20 +264,31 @@ export function characterFill(playerMatrix){
         const atlas=mat.map?.image?.width>=2048 && mat.map.image.height>=2048 &&
           mat.map.generateMipmaps && !mat.transparent && !mat.alphaTest &&
           !mat.map.isVideoTexture && obj.geometry.attributes.position.count>80000;
-        mat.customProgramCacheKey=()=>key+'-street-fill-v5-'+atlas;
+        mat.customProgramCacheKey=()=>key+'-street-fill-v12-'+atlas;
         mat.onBeforeCompile=function(s,r){
           previous.call(this,s,r);
           if(atlas){
+            // A projected triangle may cover MSAA samples without covering
+            // the pixel centre. Extrapolating UVs there reads another island.
+            // Keep existing mip selection and sample the covered area instead.
+            const uv='varying vec2 vMapUv;';
+            const vp=THREE.ShaderChunk.uv_pars_vertex, fp=THREE.ShaderChunk.uv_pars_fragment;
+            if(vp?.includes(uv) && fp?.includes(uv) &&
+               s.vertexShader.includes('#include <uv_pars_vertex>') &&
+               s.fragmentShader.includes('#include <uv_pars_fragment>')){
+              s.vertexShader=s.vertexShader.replace('#include <uv_pars_vertex>',vp.replace(uv,'centroid '+uv));
+              s.fragmentShader=s.fragmentShader.replace('#include <uv_pars_fragment>',fp.replace(uv,'centroid '+uv));
+            }
             const chunk=THREE.ShaderChunk.map_fragment.replace(
               'texture2D( map, vMapUv )',
-              'texture2D(map,vMapUv, -1.95*(1.-smoothstep(5.,14.,length(vViewPosition)/fillScale))*step(.5,abs(fillOn)))');
+              'texture2D(map,vMapUv, -2.70*(1.-smoothstep(5.,14.,length(vViewPosition)/fillScale))*step(.5,abs(fillOn)))');
             s.fragmentShader=s.fragmentShader.replace('#include <map_fragment>',chunk);
           }
-          Object.assign(s.uniforms,{fillOn:active,fillLight:light,fillSize:span, fillPose:{value:playerMatrix}, fillScale:scale});
+          Object.assign(s.uniforms,{fillOn:active,fillLight:light,fillLamps:lamps,fillSize:span, fillPose:{value:playerMatrix}, fillScale:scale});
           // Apply the key in the avatar's own physical lighting pass. No scene
           // light is added, so this cannot brighten the pavement or nearby walls.
           s.fragmentShader=`uniform float fillOn, fillSize, fillScale;
-            uniform sampler2D fillLight;
+            uniform sampler2D fillLight, fillLamps;
             uniform mat4 fillPose;
           `+s.fragmentShader.replace('#include <lights_fragment_begin>',`
             #include <lights_fragment_begin>
@@ -259,11 +334,66 @@ export function characterFill(playerMatrix){
               #if NUM_DIR_LIGHTS > 0
                 ambient+=vec3(.10,.089,.077)*sky.a*min(directionalLights[0].color,vec3(4.))*(1.-.45*N.y);
               #endif
+              // Second diffuse return from sunlit walls in enclosed streets.
+              // Reuse sky visibility and sun exposure, with no extra map read.
+              float returnLight=(1.-sky.r)*sky.a*(1.-abs(N.y)*.65);
+              ambient+=vec3(.085,.068,.047)*returnLight;
               // Bound the diffuse bounce in bright streets and leave specular,
               // emissive and metallic components to the original material.
               if(fillOn< -1.5) ambient+=vec3(.21,.245,.31)*(.74+.26*N.y);
               float gain=min(1.,(fillOn< -1.5?.63:.44)/max(.001,max(ambient.r,max(ambient.g,ambient.b))));
               outgoingLight+=ambient*(gain*shade*(1.-metalnessFactor))*diffuseColor.rgb;
+            }
+            // Street lamps and the sky remain visible in rough materials even
+            // as their diffuse colour approaches black. Keep this glancing
+            // reflection dependent on roughness and the local light field.
+            if(fillOn>.5 || fillOn< -1.5){
+              float l=dot(outgoingLight,vec3(.2126,.7152,.0722));
+              float shade=1.-smoothstep(.015,.1,l);
+              vec3 V=normalize(vViewPosition);
+              vec3 N=inverseTransformDirection(normal,viewMatrix);
+              vec3 R=inverseTransformDirection(reflect(-V,normal),viewMatrix);
+              float grazingAngle=1.-clamp(dot(normal,V),.0,1.);
+              float edge=grazingAngle*grazingAngle*grazingAngle;
+              // Very rough fibres scatter a glancing highlight over a wider
+              // angle. Avoid needle-bright rims where tiny facets meet.
+              float scatter=smoothstep(.42,.93,roughnessFactor);
+              edge=mix(edge,.45*edge+.055,scatter);
+              // The existing street irradiance map also describes nearby shop
+              // fronts. Sample a broad footprint in the reflected direction,
+              // not just the (often unlit) ground directly below the feet.
+              vec2 site=fillPose[3].xz/fillSize+.5;
+              vec3 lux=texture2D(fillLamps,site).rgb;
+              vec2 toward=mix(R.xz,N.xz,.38);
+              vec2 probe=site+3.6*toward/fillSize;
+              float lod=max(0.,log2(2.6*float(textureSize(fillLamps,0).x)/fillSize));
+              vec3 spill=textureLod(fillLamps,clamp(probe,0.,1.),lod).rgb;
+              spill*=1.-smoothstep(.495,.5,max(abs(probe.x-.5),abs(probe.y-.5)));
+              vec3 daylight=vec3(.32,.406,.564)*(.54+.36*R.y+.1*N.y);
+              vec3 warm=vec3(.69,.48,.31)*(.31+.35*abs(R.x)+.24*N.y);
+              vec3 incident=daylight*(fillOn>.5?.62:1.)+(.6+lux)*warm;
+              vec3 F=mix(vec3(.04),diffuseColor.rgb,metalnessFactor);
+              F+=edge*.092*(vec3(1.)-F);
+              float rough=smoothstep(.11,.52,roughnessFactor);
+              outgoingLight+=shade*rough*F*incident*(.5+.5*max(N.y,0.));
+              // Broad coloured reflections in the shade. Respect the material
+              // tint and leave polished, sunlit and emissive surfaces alone.
+              float upper=smoothstep(-.35,.85,R.y);
+              // A low diffuse return from the pavement and a directional
+              // glint from the shop on the side the surface faces. Reuse
+              // the filtered probe, so skin and fabric need no extra fetch.
+              float cloth=rough*(1.-metalnessFactor);
+              // A short probe towards the lit side catches shopfronts that
+              // fall between the feet and the broader 3.6 m reflected probe.
+              vec2 nearUV=site+1.35*N.xz/fillSize;
+              vec3 windowLight=textureLod(fillLamps,clamp(nearUV,0.,1.),max(0.,lod-1.)).rgb;
+              windowLight*=1.-smoothstep(.495,.5,max(abs(nearUV.x-.5),abs(nearUV.y-.5)));
+              vec3 localReturn=spill*(.56+.44*edge)+lux*(.30-.21*N.y)
+                +min(windowLight,vec3(.65))*(1.-N.y*N.y)*.85;
+              outgoingLight+=shade*cloth*localReturn*(.038+.32*diffuseColor.rgb);
+              vec3 bounce=spill*(1.65+.9*edge)+daylight*(.26+.74*upper);
+              vec3 grazing=mix(F,vec3(1.),.16*edge);
+              outgoingLight+=shade*rough*bounce*(grazing+.28*diffuseColor.rgb*(1.-metalnessFactor));
             }
             #include <opaque_fragment>`);
         };
@@ -271,10 +401,15 @@ export function characterFill(playerMatrix){
       }
     });
     installAvatarDepth(root,THREE);
-    releaseMorph=installSparseMorph(root,THREE);
+    const release=installSparseMorph(root,THREE,atlas);
+    releaseMorph?.();
+    releaseMorph=release;
+    tracked=null;feet=[];
+    scaleFactor=scale.value;
   }
   return {install,contact, update(world){
     active.value=world.look==='night' && world.lightField ? 1 : world.skyAccess?.enabled ? (world.lightField ? -2 : -1) : 0;
+    lamps.value=world.lightField||null;
     light.value=active.value<0?world.skyAccess.map:world.lightField||null;span.value=world.scene.size;
   }};
 }

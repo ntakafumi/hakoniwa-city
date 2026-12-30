@@ -1,7 +1,19 @@
+import {KIYOMIZU_FRONT} from './kiyomizu-front-sites.js';
+import {HORYUJI} from './horyuji-sites.js';
+import {KINKI} from './kinki-sites.js';
+import {SEA_SHRINE} from './sea-sites.js';
+import {ASAKUSA} from './precinct-sites.js';
+import {PLACES_JP} from './atlas-japan.js';
 // Landmarks of Japan. Plain data: where each stands, which kind it is, and the numbers everybody can look up (overall height, the heights of the decks).
 // To add one: copy an entry, change the numbers. To add another country: make a file like this one and register it (see landmarks.js).
 // lat/lon need only be within a few tens of metres: the landmark is placed on the map building found there.
 export const JAPAN = [
+  // Approximate footprint centres, not entrances. No forced building heights.
+  {id:'shibuya-crossing-front',name:'渋谷 交差点北側',lat:35.65988,lon:139.70036,kind:'skyscraper',
+    replace:{radius:10},pick:'nearest',frontage:'crossing',finish:'glass',wall:'#537182',floor:4.6,crown:'none'},
+  {id:'shinjuku-east-hall',name:'新宿駅 東口駅ビル',lat:35.69126,lon:139.70110,kind:'skyscraper',
+    replace:{radius:13},pick:'nearest',frontage:'east-hall',finish:'bands',wall:'#a4a7a8',floor:4.7,crown:'none'},
+  ...PLACES_JP, ...ASAKUSA, SEA_SHRINE, ...KINKI, ...HORYUJI, ...KIYOMIZU_FRONT,
   { id: 'tokyo-tower', name: '東京タワー', lat: 35.65858, lon: 139.74543, kind: 'lattice-tower', replace: { radius: 45 },
     forecourt: { hall: 'FOOT TOWN', directory: ['RF   OPEN-AIR STAIR', '3F   TOWER GALLERY', '2F   FOOD COURT', '1F   TICKETS'] },
     night: ['#ff8a2a', '#ffb25e'], nightPower: 1.35,   // after dark the whole tower is floodlit orange (the "Landmark Light")
@@ -162,35 +174,17 @@ export const JAPAN = [
   // warrior's house, the third a Zen chapel; it stands at the edge of the pond Kyoko-chi and looks south over it.
   // ESTIMATES: the plan (10.9 x 8.2 m; top storey 5.5 m square), storey heights, the reach of the eaves, the small deck on the west side, colours.
   { id: 'kinkaku', name: '金閣(鹿苑寺 舎利殿)', lat: 35.03951, lon: 135.72845, kind: 'tiered-pavilion', replace: { radius: 13 }, height: 12.5, width: 10.9, depth: 8.2, top: 5.5, facing: 180,
-    walls: ['#e7e1d2', '#d6a52a', '#d9aa2e'], gilt: [false, true, true], roof: '#4b4037', finial: 'phoenix', deck: { side: 'west', width: 3.2, reach: 3.4 } },  // The five-storey pagoda of Horyu-ji (Ikaruga, Nara; about 700 AD, the oldest wooden tower standing). Published: about 32.5 m to the tip of the
+    walls: ['#e7e1d2', '#d6a52a', '#d9aa2e'], gilt: [false, true, true], roof: '#4b4037', finial: 'phoenix', deck: { side: 'west', width: 3.2, reach: 3.4 },
+    visualPlan:{lat:35.0395179,lon:135.7284537,width:10.9,depth:10.7,top:5.4,facing:182.4,roofMaterial:'kokera',
+      mappedPlan:{base:[12.25,12.25],middleRoof:[16.8,13.7],topRoof:[10.3,10.3],bounds:[-12.15,9.3,-7.3,8.3]},
+      deck:{side:'west',width:2.9,reach:4.5,distance:9.8,cross:.35}} },  // The five-storey pagoda of Horyu-ji (Ikaruga, Nara; about 700 AD, the oldest wooden tower standing). Published: about 32.5 m to the tip of the
   // finial (the map gives 32 m); the first storey three bays, 6.4 m square; the top storey about half as wide.
   // ESTIMATES: storey heights, the reach of the eaves, colours. (The lean-to round the first storey is not made.)
   { id: 'horyuji-pagoda', name: '法隆寺 五重塔', lat: 34.61422, lon: 135.73411, kind: 'pagoda', replace: { radius: 12 }, height: 32.5, storeys: 5, width: 6.4, taper: 0.5, wood: '#6b4634', plaster: '#ebe5d6', roof: '#585b5f' },
   // The great torii of Itsukushima Shrine (Miyajima; the present gate 1875). Published: 16.6 m high, the lintel 24.2 m long, main pillars of camphor
   // wood about 9.9 m round at the foot; it stands in the sea on its own weight; the tablet reads 嚴嶋神社 to the sea and 伊都岐嶋神社 to the shrine. ESTIMATES: the way it faces, the spacing of the legs, colours.
-  { id: 'itsukushima-torii', name: '厳島神社 大鳥居', lat: 34.29729, lon: 132.31815, kind: 'great-torii', replace: { radius: 16 }, height: 16.6, span: 24.2, pillar: 3.1, facing: 135, tablet: '嚴嶋神社', tabletBack: '伊都岐嶋神社' },  // The Great Buddha Hall of Todai-ji (Nara; the present hall 1709). Published: 57.5 m wide, 50.5 m deep, 49.1 m high; a hipped roof with a lower
-  // skirt of roof, gilded fins at the ends of the ridge. ESTIMATES: storey heights, the reach of the eaves, the length of the ridge, colours.
-  // (The curved gable over the middle of the front is not made.)
-  { id: 'todaiji-daibutsuden', name: '東大寺 大仏殿', lat: 34.68899, lon: 135.83988, kind: 'temple-hall', replace: { radius: 30 }, width: 57.5, depth: 50.5, height: 49.1, tiers: 2, ridge: 0.42, facing: 180, karahafu: { width: 13, rise: 3.6 }, figure: { height: 15 }, wood: '#6a4030', plaster: '#ece6d8', roof: '#575b5f', shibi: true },
-  // The main hall of Kiyomizu-dera (Kyoto; 1633), with its stage built out over the hillside on a lattice of zelkova posts. Published: the stage
-  // stands about 13 m above the ground and is about 190 square metres; the roof is of cypress bark. ESTIMATES: the plan (36 x 30 m), the
-  // height (18 m), the reach of the stage, colours. (The two wings that flank the stage are not made.)
-  { id: 'kiyomizu-hondo', name: '清水寺 本堂', lat: 34.99477, lon: 135.78493, kind: 'temple-hall', replace: { radius: 24 }, width: 34, depth: 26, height: 18, tiers: 1, ridge: 0.5, facing: 180, wood: '#5a3c2c', plaster: '#e6e0d2', roofStyle: 'bark', roof: '#4b4037', stage: { reach: 10, width: 19 } },
-  // The main hall of Senso-ji (Asakusa, Tokyo; rebuilt 1958). Published: 34.5 m wide, 32.7 m deep, 29.4 m high; a steep tiled roof; vermilion.
-  // ESTIMATES: storey height, the reach of the eaves, colours. (Its roof is hip-and-gable; it is made hipped.)
-  { id: 'sensoji-hondo', name: '浅草寺 本堂', lat: 35.71474, lon: 139.79676, kind: 'temple-hall', replace: { radius: 26 }, width: 34.5, depth: 32.7, height: 29.4, tiers: 1, ridge: 0.5, paint: true, openFront: true, facing: 180, lantern: { height: 4.5, width: 4.5, colour: '#c2311f', text: '志ん橋' }, wood: '#b5432b', plaster: '#efe9da', roof: '#5e6367' },  // The five-storey pagoda of Senso-ji (rebuilt 1973). Published: 53.32 m to the tip of the finial; vermilion. ESTIMATES: the width of the first
-  // storey (10 m), how much it narrows, colours. (It stands on the building of its precinct, which the map draws round it.)
-  { id: 'sensoji-pagoda', name: '浅草寺 五重塔', lat: 35.71410, lon: 139.79604, kind: 'pagoda', replace: { radius: 30 }, height: 53.3, storeys: 5, width: 10, taper: 0.62, finial: 0.24, paint: true, wood: '#b5432b', plaster: '#efe9da', roof: '#5e6367' },
-  // Hozomon, the inner gate of Senso-ji (rebuilt 1964). Published: 22.7 m high, 21 m wide, 8 m deep; two storeys; great lanterns hang in it.
-  // ESTIMATES: storey heights, the reach of the eaves, the lantern's size (3.75 m high), colours.
-  { id: 'sensoji-hozomon', name: '浅草寺 宝蔵門', lat: 35.71394, lon: 139.79666, kind: 'temple-gate', replace: { radius: 14 }, width: 21, depth: 8, height: 22.7, bays: 5, sideLanterns: { height: 2.75 }, facing: 180, wood: '#b5432b', plaster: '#efe9da', roof: '#5e6367', lantern: { height: 3.75, width: 2.7, colour: '#c2311f', text: '小舟町' } },
-  // Kaminarimon, the outer gate of Senso-ji (rebuilt 1960). Published: 11.7 m high, 11.4 m wide; the great lantern 3.9 m high, 3.3 m across, written 雷門 on the front and 風雷神門 on the back.
-  // ESTIMATES: the depth (6 m), the reach of the eaves, colours. The lettering is in whatever heavy face the
-  // viewer's machine has, not the brush hand of the real one; the carved dragon under it is a simplified figure. The place is the map's own.
-  { id: 'sensoji-kaminarimon', name: '浅草寺 雷門', lat: 35.71113, lon: 139.79637, kind: 'temple-gate', storeys: 1, roofForm: 'gable', replace: { radius: 12 }, width: 11.4, depth: 6, height: 11.7, facing: 185, wood: '#b5432b', plaster: '#efe9da', roof: '#5e6367', lantern: { height: 3.9, width: 3.3, colour: '#c2311f', text: '雷門', back: '風雷神門' }, quiet: 30 },
-  // The thousand gates of Fushimi Inari (Kyoto): the two parallel paths behind the main shrine, walled and roofed by vermilion gates given by
-  // worshippers. ESTIMATES: all of it but the place: the size and spacing of the gates, and which paths are lined (those the map draws there).
-  { id: 'fushimi-inari-senbon-torii', name: '伏見稲荷大社 千本鳥居', lat: 34.96724, lon: 135.77434, kind: 'torii-path', radius: 75, spacing: 0.75, height: 2.8 },
+  { id: 'itsukushima-torii', name: '厳島神社 大鳥居', lat: 34.29729, lon: 132.31815, kind: 'great-torii', overSea:true, replace: { radius: 16 }, height: 16.6, span: 24.2, pillar: 9.9/Math.PI, facing: 133.1, published:{height:'https://www.miyajima.or.jp/sightseeing/ss_ootorii.html',span:'https://www.miyajima.or.jp/sightseeing/ss_ootorii.html'}, tablet: '嚴嶋神社', tabletBack: '伊都岐嶋神社' },
+  // Kyoto and Nara precincts with footprint matching are in kinki-sites.js.
   // The Atomic Bomb Dome (the former Hiroshima Prefectural Industrial Promotion Hall, 1915; ruined 6 August 1945; preserved as it stood).
   // Published: about 25 m high; brick, faced with stone and mortar; three storeys, the middle part five, under an oval dome of which the steel
   // frame remains. ESTIMATES: the size of the tower, the heights at which the walls are broken, colours.

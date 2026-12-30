@@ -1,3 +1,4 @@
+import {publicRoofs,entrances} from './landmarks/site.js';
 import {centroid,orientedBox,pointInPolygon,rng} from './geo.js';
 import {C} from './surface.js';
 import {listLandmarks,placeOf} from './landmarks.js';
@@ -39,10 +40,12 @@ export function findCourts(scene,info,entries=listLandmarks()){
     buildings.set(hall.b,m.forecourt);
     courts.push(court);
   }
-  return {courts,buildings,overhead};
+  const roofs=publicRoofs(scene,info,entries);
+  for(const b of roofs.keys())overhead.add(b);
+  return {courts,buildings,overhead,roofs,access:entrances(scene,info,entries)};
 }
 
-export function layCourts(scene,surface,{courts,buildings,overhead}){
+export function layCourts(scene,surface,{courts,buildings,overhead,roofs}){
   const {grid,half}=surface;
   const green=new Set(scene.groundHints?.green),stride=Math.ceil(scene.size/4);
   for(const court of courts){
@@ -84,6 +87,7 @@ export function layCourts(scene,surface,{courts,buildings,overhead}){
   surface.courts=courts;
   surface.courtBuildings=buildings;
   surface.overheadParts=overhead;
+  surface.publicRoofs=roofs;
   if(courts.length)surface.courtAt=(x,z)=>grid.at(x,z)===C.PLAZA &&
     courts.some(c=>c.local(x,z).every(t=>Math.abs(t)<=c.radius));
 }

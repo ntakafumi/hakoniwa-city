@@ -1,0 +1,21 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {"label":"Synthetic line near Koenji","source":"synthetic","unit":"example","value":1},
+      "geometry": {
+        "type":"LineString",
+        "coordinates":[[139.64917,35.70504],[139.64948,35.70510],[139.64991,35.70513],[139.65012,35.70516]]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties":{"label":"Study area example","source":"synthetic"},
+      "geometry":{
+        "type":"Polygon",
+        "coordinates":[[[139.64941,35.70502],[139.64983,35.70502],[139.64983,35.70518],[139.64941,35.70518],[139.64941,35.70502]]]
+      }
+    }
+  ]
+}

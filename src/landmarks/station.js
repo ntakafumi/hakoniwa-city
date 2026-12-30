@@ -1,3 +1,4 @@
+import {entryPaving} from './entry-paving.js';
 // kind 'brick-station': a long red-brick station building of the Tatsuno style (Tokyo Station, Marunouchi side).
 //
 //   body      three storeys of red brick, banded with white granite at every floor, on a grey granite plinth; a row of windows to each floor in
@@ -191,6 +192,39 @@ registerBuilder('brick-station', (m, tools) => {
       for (const k of [-0.67, 0, 0.67]) { const a = centre + k * (pw - 0.55), r = (pw - 0.55) * 0.33 - 0.55, yc = ph - 0.7 - r;                 // the round heads of the three arches
         for (let jj = 0; jj < 8; jj++) { const t0 = Math.PI * jj / 8, t1 = Math.PI * (jj + 1) / 8, pt = (t, rr) => P(a + Math.cos(t) * rr * -front, fv - front * 0.1, yc + Math.sin(t) * rr);
           const up = t => P(a + Math.cos(t) * r * -front, fv - front * 0.1, ph - 0.7); batch.quad(stone, pt(t0, r), pt(t1, r), up(t1), up(t0)); batch.quad(stone, pt(t1, r), pt(t0, r), up(t0), up(t1)); } }
+      if (m.id==='tokyo-station-marunouchi') {
+        const [cx,,cz]=P(centre,fv,0);
+        if(tools.detailed)entryPaving(surface,{cx,cz,dx:ux,dz:uz,nx:-uz*front,nz:ux*front,l:pw*2},10.8);
+        // Return the stone facing into the soffit of each carriage arch.
+        for (const k of [-.67,0,.67]) {
+          const a=centre+k*(pw-.55), r=(pw-.55)*.33-.55, spring=ph-.7-r;
+          // Glazed leaves and transom at the inner wall, clear of the carriageway.
+          const door=(key,x,y,w,h,d)=>obox(key,a+x,pv+front*d,y,w,h,.035);
+          door(frame,0,1.81,1.45,1.81,.26);
+          for(const side of [-1,1]){
+            door(glass,side*.67,1.54,.603,1.18,.34);
+            door(C('#be9762'),side*.17,1.26,.028,.34,.42);
+            door(glass,side*.67,3.14,.603,.30,.34);
+          }
+          door(stone,0,3.7,1.55,.11,.32);
+          const radial=(t,d,o)=>P(a+Math.cos(t)*d,fv+front*o,spring+Math.sin(t)*d);
+          for(let j=0;j<16;j++){
+            const t=j*Math.PI/16,u=(j+1)*Math.PI/16;
+            const p=radial(t,r,.11),q=radial(u,r,.11);
+            batch.quad(plinth,p,q,radial(u,r,-1),radial(t,r,-1));
+            batch.quad(plinth,radial(t,r,-1),radial(u,r,-1),q,p);
+            beam(batch,stone,radial(t,r+.115,.09),radial(u,r+.115,.09),.23);
+          }
+          obox(stone,a,fv+front*.16,ph-.56,.17,.31,.18);
+        }
+        for(const k of [-1,-.34,.34,1]){
+          const a=centre+k*(pw-.55);
+          for(const h of [.48,2.99,3.18,5.39])obox(stone,a,fv-front*.55,h,.68,.10,.69);
+          obox(plinth,a,fv-front*.55,.21,.72,.21,.72);
+        }
+        obox(plinth,centre,fv,ph-.24,pw+.26,.09,.27);
+        obox(stone,centre,fv,ph+.04,pw+.36,.12,.36);
+      }
       { const [sx, , sz] = P(centre, pv + front * pd / 2, 0); surface.solids.circle(sx, sz, pw * 0.8, 6); (tools.scene.clear ||= []).push({ x: sx, z: sz, r: pw + 4 });   /* no tree grows through the porch */ for (const k of [-1, 1]) { const [tx, , tz] = P(centre + k * pw * 0.6, pv + front * pd / 2, 0); surface.solids.circle(tx, tz, pd * 0.6, 6); } }
       obox(stone, centre, fv - front * 0.12, ph + 0.95, pw, 0.09, 0.14); for (let a = -pw + 0.3; a <= pw - 0.29; a += 0.55) obox(stone, centre + a, fv - front * 0.12, ph + 0.45, 0.09, 0.42, 0.09);   // balustrade
       for (const e of [-1, 1]) { obox(stone, centre + e * (pw - 0.12), pv + front * pd / 2, ph + 0.95, 0.14, 0.09, pd / 2); for (let v2 = 0.4; v2 < pd; v2 += 0.55) obox(stone, centre + e * (pw - 0.12), pv + front * v2, ph + 0.45, 0.09, 0.42, 0.09); }

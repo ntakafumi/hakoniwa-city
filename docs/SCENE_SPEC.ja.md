@@ -53,7 +53,8 @@ z = -(lat - lat0) × 111320
 | `rings` | 輪郭。1つめが外周、2つめ以降は中庭などの穴 |
 | `kind` | 型。プリセットの `kinds` にある名前(`house` `townhouse` `shop` `apartment` `office` `tower` `public` `warehouse` `temple` `shrine` `shed`) |
 | `height` `levels` | 高さ(m)と階数 |
-| `known` | 高さが地図にあったら `true`。`false` は型から決めた推定 |
+| `known` | 高さが地図にあったら `true`。`false` は推定であり実測値ではない |
+| `heightMethod` `heightEstimate` | 推定根拠（任意）。`neighbor-plateau-median-cap5m` は200m以内にある同じ用途・近い面積のPLATEAU建物3棟以上から中央値を求め、元の推定高さに対する変更を±5mに制限したもの。`heightEstimate` に参照棟数、最大距離、中央値を記録する。元の高さや明示階数がある場合は上書きしない。 |
 | `seed` | 色や飾りを決める乱数の種。同じ値なら毎回同じ見た目になる |
 | `road` | 面している道(`roads` の番号)。入口と看板はこの向きにつく |
 | `tags` | 近くの店などから付いた目印(`shop` `worship` `lodging` `public`) |
@@ -96,3 +97,15 @@ z = -(lat - lat0) × 111320
 
 `buildings` の順番と `rings`、`roads` の `points`、`water`、`terrain` は、地形と当たり判定のもとです。
 見た目だけを変えたいときは `style` と `extras` を使ってください。
+
+
+## OSM明示幅員（診断のみ）
+任意の `scene.roadWidthEvidence` は、地上の一般的な生活道路についてOSMの明示的な数値 width を、対象のローカル道路中心線全体との近接・方向・報告階層・一意性で照合した診断記録です。描画幅・車線・地表・樹木には反映されません。
+- `roadIndex`: scene.roads 内の index（分割された simulation roads の ID ではない）
+- `observedWidth` / `renderedWidth`: OSMタグ記録 / 現在の描画幅（m）。前者は現地測量済みという意味ではありません。
+- `way`, `reference`, `fetched`: OSM way ID、元URL、データ取得日（現地調査日ではない）。
+- `maxCenterlineDistance`: サンプル中心線間最大偏差（m、位置精度や幅員誤差ではない）。`coverage` は全ローカル区間のサンプル照合、`projectedLengthRatio` は投影区間長/対象線長。
+- `grade` と `direction`: 記録上の ground layer 0 / 元wayとの向き。
+- `disposition`: 表示幅と一致、タグの方が狭い（未適用）、タグの方が広い（建物等の余裕未検証）のいずれか。
+- `centerlineKey`: 既存道路の編集・並び替え後に古い観測を誤付与しないための一致確認文字列。
+空間検索では通常の `fields.width` と区別し、`fields.observedWidth` に source=OSM, status=recorded, validation=tag-recorded-not-field-verified と由来を表示します。シミュレーション書き出しも独立した roadWidthEvidence を含めます（幾何・交通・出力gridは従来と同一、JSONのfingerprintは観測情報追加に伴って変わります）。全道路の収録や未登録の幅員の不存在を意味しません。元OSM属性の取得範囲外、曖昧・片側・別階層・歩道・橋・複数幅の結合線は対象外です。

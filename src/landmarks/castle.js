@@ -27,6 +27,7 @@ import { C as groundClass } from '../surface.js';
 //   pent         true: a narrow eave round the middle of each storey but the top (between two rows of windows)
 //   straightGables  true: the gables' slopes are straight, without the usual sag
 //   roofJoints   true: the tile joints are pointed with white plaster      spread   how far the stone base leans out, as a share of its height
+import { laidStone } from './rough-stone.js';
 import { registerBuilder } from '../landmarks.js';
 import { beam } from '../landmark-builders.js';
 
@@ -177,6 +178,11 @@ export function keep(m, tools, F) {
   const base = m.base || 0, [w0, d0] = tiers[0], spread = base * (m.spread ?? 0.46), lean = h => spread * Math.pow(Math.max(0, 1 - h / Math.max(base, 0.01)), 2.1)   /* (never below zero: at the top course rounding could push it just under, and a negative number to that power is not a number: the top course of the stone base then had no shape) */, ledge = m.overhang ? -m.overhang : 0.9, courses = Math.max(6, Math.round(base / 1.4));
   if (base) {
     for (let k = 0; k < 4; k++) { const [A, O] = half(k, w0 + ledge * 2, d0 + ledge * 2);
+      if(tools.detailed && base>=1.5 && A>1 && O>1){
+        const count=laidStone(batch,stone,S,A,O,base,lean,k,Math.round(cx*3+cz*11));
+        surface.stoneCount=(surface.stoneCount||0)+count;
+        continue;
+      }
       let run = 0; for (let j = 0; j < courses; j++) { const h0 = base * j / courses, h1 = base * (j + 1) / courses, e0 = lean(h0), e1 = lean(h1), len = Math.hypot(h1 - h0, e0 - e1);
         batch.quad(stone, S(k, A + e0, O + e0, h0), S(k, -A - e0, O + e0, h0), S(k, -A - e1, O + e1, h1), S(k, A + e1, O + e1, h1), [(A + e0) / 4, run / 4, -(A + e0) / 4, (run + len) / 4]); run += len;
         // the corner: long dressed stones, laid with their long sides to one face and the other by turns (sangi-zumi)

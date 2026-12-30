@@ -1,0 +1,12 @@
+たかにゃん / Takanyan © 2026 Takafumi Nakanishi. All rights reserved. Character assets not MIT.
+See TAKANYAN-LICENSE.md (Japanese and English).
+Motion: Taka tuned game-motion reference by Takafumi Nakanishi, adapted for the Takanyan rig, CC BY 4.0 https://creativecommons.org/licenses/by/4.0/.
+character.bin is a lossless zlib stream of the runtime GLB.
+Optional JS decompression uses fflate 0.8.3 (MIT). See vendor/fflate-LICENSE.txt.
+
+プレイ・テスト・研究に使用できます。たかにゃんの素材と、それを含むZIP・単体HTMLの再配布は禁止です。
+Play, testing and research are permitted. Do not redistribute Takanyan assets or any ZIP or standalone HTML containing them.
+共有は公式URLで / Share this official link: https://takafumina.itch.io/hakoniwacity
+紹介用の公式画像・動画はそのまま、自分のプレイ画像・動画も出典付きで共有できます。
+You may share unchanged official promotional media and your own gameplay images and videos with credit.
+画像・動画の出典と利用条件 / Gameplay credits and conditions: TAKANYAN-LICENSE.md

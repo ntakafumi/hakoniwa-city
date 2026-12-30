@@ -25,6 +25,12 @@ export function entrance(e, fl, depth, P, at, panes, fine, wood) {
   box(steel,0,rear,fl+.043,1.86,.028,.09);
   for (const s of [-1,1]) {
     const u=half*s, mid=u/2;
+    // Return jamb, folded kick plate and overhead runner. Keep the clear
+    // opening, rear leaf position and the two sight lines into the shop.
+    box(metal,u,.021,(header+fl)/2,.069,header-fl,.091);
+    box(steel,u-s*.034,rear/2,fl+.119,.016,.174,depth);
+    box(metal,u,rear/2,header-.048,.078,.095,depth);
+    box(steel,u-s*.032,.066,(header+fl)/2,.013,header-fl,.012);
     glass(p(u,rear,fl),p(u,.035,fl),p(u,.035,top),p(u,rear,top),[-s*e.dx,0,-s*e.dz]);
     glass(p(mid-half/2,rear,fl),p(mid+half/2,rear,fl),p(mid+half/2,rear,header),p(mid-half/2,rear,header),front);
     box(metal,u,rear/2,fl+.085,.056,.16,depth+.06);
@@ -36,6 +42,8 @@ export function entrance(e, fl, depth, P, at, panes, fine, wood) {
     // Glass safety markings.
     for(let j=0;j<6;j++)box('c|#d5d7cf',s*(.23+j*.11),rear+.007,fl+1.37,.041,.035,.005);
   }
+  box(steel,0,rear+.048,fl+.055,1.81,.016,.022);
+  box(metal,0,.288,header+.09,2.14,.145,.036);
   box(metal,0,rear,header,1.92,.112,.104);
   box('c|#181d21',0,rear+.065,header,.24,.051,.04);
   if(top-header>.12) glass(p(-half,rear,header),p(half,rear,header),p(half,rear,top),p(-half,rear,top),front);
@@ -161,11 +169,24 @@ export function umbrellaRack(at, mid, depth, fl, seed) {
 // Use the existing cell buffers for furniture. Bake local light falloff in
 // shop coordinates so fixed shelf stock never needs a light per fixture.
 export function retailLight(cells,room,edge,left,right,depth,floor,ceiling){
+  const shop={};
   const lamps=Math.max(2,Math.min(5,Math.round((right-left)/2.2)));
   const pitch=(right-left)/lamps;
   const scratch=[0,0,0];
+  // Record spans only during generation. The packed GPU attribute is one byte.
+  function finish(bucket,first,kind){
+    if(kind)(bucket.finishRuns??=[]).push([first,bucket.pos.n/3,kind]);
+  }
   function target(key,t,z,h,q){
     const bucket=cells.target(key,q[0],q[2]);
+    // The triangle stream may cross a cell boundary or return to a cell.
+    // Split at primitive boundaries, preserving the existing index order.
+    // Large shops can cross the frustum even if the cell has just one shop.
+    const starts=bucket.shopStarts;
+    if(bucket.lastShop!==shop || bucket.pos.n/3-starts[starts.length-1]>=768){
+      (bucket.shopStarts??=[]).push(bucket.pos.n/3);
+      bucket.lastShop=shop;
+    }
     const rgb=bucket.rgb8;
     const side=Math.min(t-left,right-t);
     const u=((t-left)/pitch%1-.5)*pitch;
@@ -181,29 +202,132 @@ export function retailLight(cells,room,edge,left,right,depth,floor,ceiling){
     return bucket;
   }
   return {
-    box(key,t,z,y,hx,hy,hz,along){
+    bottle(t,z,y,height,r,body,neck,label){
+      // One continuous seven-sided profile. Only the lip needs a cap:
+      // the base sits on wood and the shoulder meets the neck exactly.
       const q=room(t,z,y);
-      target(key,t,z,y,q).box('fine',q[0],y,q[2],along?edge.dx:edge.nx,along?edge.dz:edge.nz,hx,hy,hz,{bottom:true});
+      const ring=(radius,f)=>Array.from({length:7},(_,i)=>{
+        const a=i*Math.PI*2/7;
+        return room(t+radius*Math.sin(a),z-radius*Math.cos(a),y+height*f);
+      });
+      // Vary the shoulder and neck with the actual bottle proportions.
+      // Short preserving jars have a wider mouth than long-neck bottles.
+      const slim=Math.min(1,Math.max(0,(height/r-5.9)/3.4));
+      const mouth=r*(.59-.27*slim);
+      // The base is inset slightly. The paper follows this taper to
+      // avoid a floating label on the smaller stock.
+      const base=ring(r*.935,0),belly=ring(r,.69-.13*slim),
+        shoulder=ring(mouth,.84-.10*slim),top=ring(mouth,1);
+      const join=(batch,a,b)=>{
+        for(let i=0;i<7;i++){
+          const j=(i+1)%7;
+          batch.quad('fine',a[i],a[j],b[j],b[i]);
+        }
+      };
+      const glass=target(body,t,z,y+height*.4,q);
+      const start=glass.pos.n/3;
+      join(glass,base,belly);join(glass,belly,shoulder);
+      finish(glass,start,3);
+      const foil=target(neck,t,z,y+height*.9,q);
+      const lip=foil.pos.n/3;
+      join(foil,shoulder,top);
+      for(let i=1;i<6;i++)foil.tri('fine',top[0],top[i],top[i+1]);
+      finish(foil,lip,2);
+      const paper=target(label,t,z,y+height*.32,q);
+      // Fit labels to the cylindrical section, below the taper.
+      const low=.10+.085*slim;
+      const paperRing=f=>ring(r*(.935+.065*f/(.69-.13*slim))+.001,f);
+      const a=paperRing(low),b=paperRing(.58-.105*slim);
+      for(const i of [6,0]){
+        const j=(i+1)%7;
+        paper.quad('fine',a[i],a[j],b[j],b[i]);
+      }
+    },
+    box(key,t,z,y,hx,hy,hz,along,kind=0){
+      const q=room(t,z,y);
+      const b=target(key,t,z,y,q),start=b.pos.n/3;
+      b.box('fine',q[0],y,q[2],along?edge.dx:edge.nx,along?edge.dz:edge.nz,hx,hy,hz,{bottom:true});
+      finish(b,start,kind);
       return q;
     },
-    prism(key,t,z,y,top,r,n,r2){
+    prism(key,t,z,y,top,r,n,r2,kind=0){
       const q=room(t,z,y);
-      target(key,t,z,(y+top)*.5,q).prism('fine',q[0],y,top,q[2],r,n,r2);
+      const b=target(key,t,z,(y+top)*.5,q),start=b.pos.n/3;
+      b.prism('fine',q[0],y,top,q[2],r,n,r2);
+      finish(b,start,kind);
     }
   };
 }
 
-export function litFurnishings(cells){
+export function litFurnishings(cells,light={value:0}){
   const meshes=cells.meshes();
   if(!meshes.length)return meshes;
   const mat=meshes[0].material;
   mat.roughness=.63;
-  mat.customProgramCacheKey=()=>'shop-bounce-1';
+  mat.customProgramCacheKey=()=>'shop-bounce-4';
   mat.onBeforeCompile=s=>{
+    s.uniforms.shopDusk=light;
+    s.vertexShader='attribute float shopFinish; varying vec4 stock;\n'+s.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\n stock=vec4(position,shopFinish);');
+    s.fragmentShader='uniform float shopDusk; varying vec4 stock;\n'+s.fragmentShader.replace('#include <metalnessmap_fragment>',`
+      #include <metalnessmap_fragment>
+      // 1 oak boarding, 2 metal, 3 glass. Preserve the room's baked light.
+      float kind=floor(stock.w+.5);
+      float rangeFade=1.-smoothstep(5.,16.,length(vViewPosition));
+      vec3 shopDx=dFdx(stock.xyz),shopDy=dFdy(stock.xyz);
+      if(kind==1. && rangeFade>0.){
+        vec3 face=abs(cross(shopDx,shopDy));
+        // Fine horizontal laminations on shelf edges; broad grain on top.
+        float across=face.y>max(face.x,face.z)?stock.z:stock.y;
+        float drift=sin(stock.y*2.7+across*15.)*.65+sin(across*51.+stock.y*.9)*2.3;
+        float grain=across*202.+drift+sin(across*32.+stock.y*1.5)*1.8;
+        float coarse=sin(grain)*.072+sin(grain*.37)*.054;
+        coarse*=1.-smoothstep(.007,.026,max(length(shopDx),length(shopDy)));
+        float fine=sin(grain*3.07)*.052*(1.-smoothstep(.001,.005,max(length(shopDx),length(shopDy))));
+        diffuseColor.rgb*=1.+rangeFade*(coarse+fine);
+        roughnessFactor=.49+.06*coarse;
+      }else if(kind==2.){
+        metalnessFactor=.75;roughnessFactor=.32;
+      }else if(kind==3.){
+        roughnessFactor=.19;
+      }
+    `);
     s.fragmentShader=s.fragmentShader.replace('#include <opaque_fragment>',`
       vec3 up=inverseTransformDirection(normal,viewMatrix);
       float pool=.26+.39*max(0.,up.y);
-      outgoingLight+=pool*diffuseColor.rgb*vec3(1.,.78,.53);
+      vec3 bounce=vec3(1.,.78,.53);
+      if(kind==1.)pool+=.14*shopDusk;
+      if(kind==3.){
+        // Darker glass at grazing angles and a warm spot through the body.
+        float through=abs(dot(normal,normalize(vViewPosition)));
+        outgoingLight*=1.-.27*rangeFade*(1.-through);
+        pool+=rangeFade*shopDusk*.34*through*through;
+      }
+      // At and beyond 16 m this additive term is exactly zero.
+      // Keep roughness, metalness, and ambient bounce at every distance.
+      if((kind==2.||kind==3.) && rangeFade>0.){
+        vec3 eyeDir=normalize(vViewPosition);
+        // Broad ceiling strip and warm highlights in polished edges.
+        vec3 ray=inverseTransformDirection(reflect(-eyeDir,normal),viewMatrix);
+        float band=1.-smoothstep(.024,.16,abs(ray.y-.41));
+        // A ceiling strip illuminates only part of a curved bottle or post.
+        float stripMask=smoothstep(.09,.53,abs(dot(ray.xz,vec2(.81,.586))));
+        band*=.15+.85*stripMask;
+        float edge=pow(max(0.,1.-abs(dot(normal,eyeDir))),4.);
+        vec3 tint=kind==2.?mix(vec3(1.),diffuseColor.rgb,.52):vec3(.95,1.,1.);
+        // A broad daylight reflection below the ceiling highlight.
+        float streetSky=smoothstep(-.09,.14,ray.y)*(1.-smoothstep(.19,.39,ray.y));
+        outgoingLight+=rangeFade*tint*vec3(.052,.073,.094)*streetSky*(1.-shopDusk)
+          *(.24+.76*edge)*(kind==2.?1.:.72);
+        outgoingLight+=rangeFade*tint*(vec3(.14,.18,.22)*edge+
+          bounce*band*(.14+.19*shopDusk))*(kind==2. ? .73 : .32)*(1.-.83*abs(up.y));
+      }
+      // A horizontal shelf shades its underside. Cool skylight fills upward
+      // faces during the day; leave the original evening warmth in place.
+      float underside=rangeFade*max(0.,-up.y);
+      float skylight=rangeFade*(1.-shopDusk)*max(0.,up.y);
+      vec3 fillTint=mix(bounce,vec3(.81,.88,1.),.38*skylight);
+      outgoingLight+=pool*(1.-.39*underside)*diffuseColor.rgb*fillTint;
       #include <opaque_fragment>`);
   };
   return meshes;

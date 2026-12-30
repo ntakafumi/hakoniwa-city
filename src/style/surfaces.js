@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {trailShader} from './trail-bed.js';
 import { scans } from './scans.js';
 
 // Shared between towns. Decode only when the finish first needs this surface.
@@ -18,6 +19,21 @@ function maps(name) {
     library.set(name, { scanReady: ready, scanColor: load('_diff'), scanNormal: load('_nor_gl') });
   }
   return library.get(name);
+}
+
+// One sampler on realistic terrain. Reuse it between maps, and fall back
+// to the ground colour if WebP decoding fails (including offline use).
+let meadow;
+function turfTexture(){
+  if(!meadow){
+    const ready={value:0};
+    const t=new THREE.TextureLoader().load(scans.leafy_grass_diff,()=>{ready.value=1;},
+      undefined,()=>{ready.value=0;});
+    t.wrapS=t.wrapT=THREE.RepeatWrapping;
+    t.anisotropy=4;
+    meadow={turfColour:{value:t},turfReady:ready};
+  }
+  return meadow;
 }
 
 const fields=new WeakMap(),streetFields=new WeakMap();
@@ -67,8 +83,8 @@ export function scannedSurface(material, wall, roadMask, cladding = 0) {
     Object.assign(shader.uniforms, maps(wall ? 'rough_plaster_03' : 'asphalt_02'));
     shader.uniforms.cladding = { value: cladding };
     if (!wall) {
-      Object.assign(shader.uniforms, roadMask());
-      shader.fragmentShader = '#define STREET_MATERIAL\nuniform sampler2D roadClass; uniform float townSpan; uniform vec4 courtBasis;\n' + shader.fragmentShader;
+      Object.assign(shader.uniforms, roadMask(), turfTexture());
+      shader.fragmentShader = '#define STREET_MATERIAL\nuniform sampler2D roadClass, turfColour; uniform float townSpan, turfReady; uniform vec4 courtBasis;\n' + shader.fragmentShader;
     } else {
       // A blind sits behind the pane. Its height and colour stay fixed as the viewpoint moves.
       shader.fragmentShader = shader.fragmentShader.replace('room * 0.58', 'room * (.29 + .32*h2)').replace('float fres =', `
@@ -82,6 +98,7 @@ export function scannedSurface(material, wall, roadMask, cladding = 0) {
         float blind = smoothstep(line-.012, line+.012, pane.y) * step(.61,seed) * glassK;
         float slat = .90 + .10 * cos(pane.y*285.) * (1.-smoothstep(.001,.018,fwidth(pane.y)));
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.44,.43,.38) * slat, blind*.84);
+        roomGlow*=aperture*(1.-.82*blind);
         skyG *= mix(vec3(.15,.20,.23),vec3(.82,.91,.97),smoothstep(-.25,.35,dot(Rg,upV)));
         float fres =`);
     }
@@ -103,13 +120,20 @@ export function scannedSurface(material, wall, roadMask, cladding = 0) {
       #include <lights_fragment_end>
       {
         ${spill ? `
-          vec2 streetPoint=vWallP.xz+inverseTransformDirection(normal,viewMatrix).xz*.47;
+          vec2 outward=inverseTransformDirection(nonPerturbedNormal,viewMatrix).xz;
+          vec2 streetPoint=vWallP.xz+outward*.47;
           float grade=doorParams.y+texture2D(doorGrade,streetPoint*doorParams.w+.5).r*doorParams.z;
           float ht=max(0.,vWallP.y-grade);
-          float localFade=(1.-smoothstep(1.3,3.8,ht))*(1.-smoothstep(18.,65.,length(vViewPosition)));
+          // A shopfront lights the lower wall directly. Higher on the
+          // facade the pavement returns a wider, weaker pool of light.
+          float localFade=(1.-smoothstep(1.1,5.6,ht))*(1.-smoothstep(18.,65.,length(vViewPosition)));
           if(localFade>.002){
-            vec3 glow=texture2D(doorLight,streetPoint*doorParams.x+.5).rgb;
-            reflectedLight.indirectDiffuse+=diffuseColor.rgb*glow*localFade*.72;
+            float rise=smoothstep(.05,3.9,ht);
+            vec2 probe=(streetPoint+outward*(.12+1.8*rise))*doorParams.x+.5;
+            float footprint=float(textureSize(doorLight,0).x)*doorParams.x*(.35+2.7*rise);
+            vec3 glow=textureLod(doorLight,probe,log2(max(1.,footprint))).rgb;
+            float transfer=mix(1.12,.36,rise)*smoothstep(.0,.32,ht);
+            reflectedLight.indirectDiffuse+=diffuseColor.rgb*glow*localFade*transfer;
           }
         ` : ''}
         vec3 indirect=reflectedLight.indirectDiffuse;
@@ -133,19 +157,67 @@ export function scannedSurface(material, wall, roadMask, cladding = 0) {
             // First diffuse bounce. Keep the lit pavement less saturated
             // than shaded masonry and let covered streets lose skylight.
             vec3 masonry=vec3(.51,.405,.30);
+            // Pavement return reaches the underside of a reveal more than a sill top.
+            // Use the existing survey and sun colour, without a second light pass.
             vec3 returnLight=sunlight*masonry*(visible*.169);
+            ${wall ? `
+              float facingGround=clamp(.5-.5*inverseTransformDirection(normal,viewMatrix).y,0.,1.);
+              // At grazing sun angles warm light reaches recessed faces
+              // from the sunlit side of the street. Never lift an occluded probe.
+              vec3 solarDir=inverseTransformDirection(directionalLights[0].direction,viewMatrix);
+              float grazing=smoothstep(.015,.14,solarDir.y)*(1.-smoothstep(.18,.55,solarDir.y));
+              float wrap=grazing*shaded*exposure.g*(1.-smoothstep(2.,12.,aboveStreet));
+              returnLight*=vec3(1.)+vec3(.38,.21,.085)*wrap;
+              float groundView=(1.-smoothstep(.6,6.,aboveStreet))*exposure.r;
+              returnLight*=mix(vec3(1.),vec3(1.19,1.11,1.04),groundView*facingGround*shaded);
+            ` : ''}
             reflectedLight.indirectDiffuse+=diffuseColor.rgb*returnLight*(.5+.5*shaded);
             fill-=vec3(.18,.155,.118)*(1.-exposure.r);
           #endif
+          // The horizon survey measures how much sky is visible at street
+          // level. Fade the obstruction out above the ground floors.
+          float enclosure=(1.-exposure.r)*exposure.g;
+          ${wall ? `
+          float foot=1.-smoothstep(.04,1.35,aboveStreet);
+          float lower=1.-smoothstep(.6,7.5,aboveStreet);
+          float mass=lower*enclosure;
+          // Where the street survey sees nearby walls and little sky,
+          // tighten the contact shadow at the foot of adjoining facades.
+          float pocket=smoothstep(.18,.78,enclosure)*shaded*nearStreet;
+          reflectedLight.indirectDiffuse*=1.-.22*pocket*(1.-smoothstep(.06,.86,aboveStreet));
+          fill-=vec3(.31,.275,.225)*mass;
+          reflectedLight.indirectDiffuse*=1.-nearStreet*foot*(.13+.19*enclosure);
+          bounce*=1.-.65*mass;
+          ` : `
+          fill-=vec3(.125,.106,.082)*enclosure;
+          bounce*=1.-.36*enclosure;
+          reflectedLight.indirectDiffuse*=1.-.105*soft*smoothstep(.32,.88,enclosure);
+          `}
           reflectedLight.indirectDiffuse+=indirect*soft*fill;
         ` : ''}
         ${wall ? `
           #ifdef USE_ROUGHNESSMAP
-            bounce*=smoothstep(.28,.64,texture2D(roughnessMap,vRoughnessMapUv).g);
+            bounce*=smoothstep(.28,.64,texelRoughness.g);
           #endif
           reflectedLight.indirectDiffuse+=indirect*vec3(.46,.385,.29)*bounce;
         ` : `
           reflectedLight.indirectDiffuse+=indirect*vec3(.38,.34,.29)*bounce*(1.-groundPuddle);
+          // Dry bitumen in shade receives a mixture of sky and neutral light
+          // returned by nearby masonry. Avoid a saturated blue cast while
+          // retaining the luminance, blue skylight on other surfaces, and wet reflections.
+          float dryRoad=roadMaskSample.r*(1.-uPuddles)*(1.-uNightDim)*shaded;
+          float paintY=dot(diffuseColor.rgb,vec3(.21,.72,.07));
+          dryRoad*=1.-smoothstep(.20,.43,paintY);
+          if(dryRoad>.002){
+            vec3 diffuse=reflectedLight.indirectDiffuse;
+            float diffuseY=dot(diffuse,vec3(.21,.72,.07));
+            float diffuseBlue=smoothstep(.06,.45,(diffuse.b-diffuse.r)/(diffuseY+.0001));
+            reflectedLight.indirectDiffuse=mix(diffuse,vec3(diffuseY),.72*dryRoad*diffuseBlue);
+            vec3 specular=reflectedLight.indirectSpecular;
+            float specularY=dot(specular,vec3(.21,.72,.07));
+            float specularBlue=smoothstep(.06,.45,(specular.b-specular.r)/(specularY+.0001));
+            reflectedLight.indirectSpecular=mix(specular,vec3(specularY),.60*dryRoad*specularBlue);
+          }
         `}
       }`);
     // Project in metres across mesh seams. Keep window panes smooth and damp down ripples under pooled water.
@@ -161,17 +233,42 @@ export function scannedSurface(material, wall, roadMask, cladding = 0) {
         vec2 suv = vec2(dot(vWallP, axis), vWallP.y) / 3.4;
         float scale=1.-smoothstep(.012,.035,fwidth(suv.x));
         #ifdef USE_ROUGHNESSMAP
-          weight *= smoothstep(.24,.60,texture2D(roughnessMap, vRoughnessMapUv).g);
+          weight *= smoothstep(.24,.60,texelRoughness.g);
         #endif
         ` : `
         vec3 axis = vec3(1,0,0);
         vec2 suv = vGroundXZ * vec2(1,-1) / 5.2;
-        vec4 roadMaskSample=texture2D(roadClass,vGroundXZ/townSpan+.5);
         vec3 roadData=roadMaskSample.rgb;
         diffuseColor.rgb*=1.-(1.-roadMaskSample.a)*.73*weight;
-        float road=roadData.r, sidewalk=roadData.b;
+        float road=roadData.r, sidewalk=min(roadData.b,1.-road);
         float clearPaint=1.-smoothstep(.31,.64,diffuseColor.g);
         float track=roadData.g*road*clearPaint*weight;
+        ${trailShader}
+        // The painted ground already respects the survey, snow and the
+        // paving around a building. Read only green land, leaving paint,
+        // water, stone and blacktop unchanged. Break up the tiling in metres.
+        float leafSignal=(diffuseColor.g-max(diffuseColor.r,diffuseColor.b))/(.035+diffuseColor.g);
+        float turf=smoothstep(.115,.34,leafSignal)*(1.-max(road,sidewalk))*
+          turfReady*(1.-smoothstep(40.,170.,length(vViewPosition)));
+        vec2 meadowUV=mat2(.953,.303,-.303,.953)*vGroundXZ;
+        vec2 footprint=max(abs(dFdx(meadowUV)),abs(dFdy(meadowUV)));
+        if(turf>.002) {
+          vec2 mosaic=texture2D(uDetail,meadowUV*.0023).gb;
+          vec2 drift=(mosaic-.5)*.44;
+          vec2 uv=meadowUV*.157+drift;
+          vec2 other=mat2(.6,-.8,.8,.6)*meadowUV*.119-drift+.541;
+          vec3 leaves=texture2D(turfColour,uv).rgb;
+          vec3 second=texture2D(turfColour,other).rgb;
+          vec3 raw=mix(leaves,second,smoothstep(.41,.58,mosaic.x));
+          float value=dot(raw-vec3(.592,.515,.35),vec3(.36,.49,.15));
+          float dry=clamp(.36+(raw.r-raw.g-.077)*3.7+.86*(mosaic.y-.5),0.,1.);
+          float cut=1.-smoothstep(.012,.081,max(footprint.x,footprint.y));
+          vec3 colour=mix(vec3(.57,.765,.58),vec3(1.16,.86,.59),dry);
+          colour*=clamp(.95+(2.25+.61*cut)*value+.75*(mosaic.x-.5),.35,1.66);
+          diffuseColor.rgb*=mix(vec3(1.),colour,turf);
+          roughnessFactor=mix(roughnessFactor,.96,turf);
+          weight*=1.-turf;
+        }
         // Suppress the chalky noon cast on bare asphalt. Retain the
         // original response of paint, snow, crossings and stone paving.
         float bitumen=road*clearPaint*(1.-uPuddles)*(1.-uNightDim);
@@ -237,6 +334,15 @@ export function scannedSurface(material, wall, roadMask, cladding = 0) {
           float chalk=smoothstep(.48,.82,facadePatch+.12*grain)*age*wallWeight;
           float trail=smoothstep(.55,.83,drip+.15*streak)*under*scale;
           float wear=age*wallWeight*(rain+.36*trail)*mix(.39,.96,smoothstep(.26,.84,streak));
+          // A few persistent runoff paths carry dirt below the sill.
+          // Retain a pale mineral fringe where the wet track dries.
+          float runoffBand=smoothstep(.41,.71,course)*(1.-smoothstep(.75,.91,course));
+          float rivulet=drip+.23*streak;
+          float residue=age*wallWeight*scale*runoffBand;
+          float channel=smoothstep(.79,.99,rivulet);
+          float rimSalt=1.-smoothstep(.015,.095,abs(rivulet-.77));
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.58,.545,.49),.09*rimSalt*residue);
+          wear+=.19*channel*residue;
           ${field ? `
           // Sample pavement outside the facade, using the terrain elevation
           // rather than a single city-wide waterline.
@@ -252,6 +358,12 @@ export function scannedSurface(material, wall, roadMask, cladding = 0) {
           float edgeWidth=clamp(fwidth(clearance),.004,.05);
           float toe=(1.-smoothstep(baseCourse-edgeWidth,baseCourse+edgeWidth,clearance))*wallWeight;
           float mortar=1.-smoothstep(.003,.008+edgeWidth,abs(clearance-baseCourse));
+          // Narrow mineral tide line where runoff dries above the plinth.
+          // Fade before the two sides of the line occupy one pixel.
+          float saltHeight=baseCourse+.032+.115*streak+.025*drip;
+          float salt=(1.-smoothstep(.005,.024+edgeWidth,abs(clearance-saltHeight)))
+            *(1.-smoothstep(.009,.035,edgeWidth))*wear*age;
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.58,.54,.47),min(.14,.16*salt));
           float scaleBase=mix(.75,1.,step(.5,cladding));
           diffuseColor.rgb=mix(diffuseColor.rgb,vec3(dot(diffuseColor.rgb,vec3(.25,.6,.15)))*vec3(.84,.83,.8),toe*.66*scaleBase);
           diffuseColor.rgb*=1.-(.24*mortar*wallWeight+.14*toe*drip)*scaleBase;

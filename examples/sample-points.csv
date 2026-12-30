@@ -1,0 +1,10 @@
+id,x,z,time,value,unit,label,source
+A,-10,-6,00:00,0,count,地点 A,synthetic
+B,3,10,00:00,2,count,地点 B,synthetic
+C,12,-5,00:00,0,count,地点 C,synthetic
+A,-10,-6,09:00,5,count,地点 A,synthetic
+B,3,10,09:00,1,count,地点 B,synthetic
+C,12,-5,09:00,9,count,地点 C,synthetic
+A,-10,-6,17:30,4,count,地点 A,synthetic
+B,3,10,17:30,13,count,地点 B,synthetic
+C,12,-5,17:30,,count,地点 C,synthetic

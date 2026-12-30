@@ -4,7 +4,6 @@ title: "HakoniwaCity: walkable 3D towns from maps, with three.js"
 authors:
   - family-names: Nakanishi
     given-names: Takafumi
-version: 0.3.0
-date-released: 2026-12-14
+version: 0.4.0
 license: MIT
 repository-code: "https://github.com/ntakafumi/hakoniwa-city"

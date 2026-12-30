@@ -1,5 +1,14 @@
-import { frameBudgetStep } from './style/frame-budget.js';
-import { namedMotion } from './style/avatar-motion.js';
+import {wetRows} from './style/wet-rows.js';
+import {posePair} from './style/frame-uploads.js';
+import {panePasses} from './style/pane-passes.js';
+import {guideFigure} from './guide-figure.js';
+import {parseAvatar} from './style/sparse-avatar.js';
+import { disposeAvatar } from './style/avatar-resources.js';
+import {waterSample} from './style/water-view.js';
+import {vistaCache} from './style/court-vista.js';
+import { arrivalHeading, namedDestination, approachPoint, walkingEntrances } from './arrival.js';
+import { frameBudgetStep, frameSize } from './style/frame-budget.js';
+import { namedMotion, motionCredits } from './style/avatar-motion.js';
 // Walk, run and jump inside the town. The render loop, camera, character GLB loading, recording and GLB export are here too.
 import { characterFill } from './style/street-light.js';
 import { surfaceFinish } from './style/surfaces.js';
@@ -28,7 +37,7 @@ export const FINISH_LIGHT = {
 const MOVE_KEYS = { ArrowUp: [0, 1], KeyW: [0, 1], ArrowDown: [0, -1], KeyS: [0, -1], ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0] };
 
 // finish: 'takabounce' = post-processing (ambient shading, glow, colour grading) and a painted sky / 'anime' = the same plus outlines and colour steps / 'plain' = none (lighter)
-export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, finish = 'crisp' } = {}) {
+export function createGame(view, { sound = null, onStatus = () => {}, onAutoLight = () => {}, finish = 'crisp' } = {}) {
   // 'high-performance': on a laptop with two graphics chips (most Windows laptops with a GeForce or Radeon) the browser otherwise gives a page the
   // weak one built into the processor. This was written and tuned on one fast Mac; nothing in it is Mac-only, but it never asked for the fast chip.
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
@@ -51,7 +60,7 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
   const rig = createFollowRig();                                         // Follows as TakaBounce Campus 3D does (height follows with a lag, the view widens a little when running, the body leans)
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true; controls.minDistance = 2.5; controls.maxPolarAngle = Math.PI * 0.495;
-  const pipeline = createPostPipeline(renderer);
+  const pipeline = createPostPipeline(renderer), panes=panePasses(THREE);
   let skyDome = null, finishMode = finish;
   const applyFinish = () => {
     const on = finishMode !== 'plain';
@@ -60,27 +69,61 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
     leafMark.value = on ? 0.2 : 1;
   };
   let lightOn = false, qualityLock = false;                                                    // 'run lighter': see setLight
-  const resize = () => { const w = view.clientWidth || 1, h = view.clientHeight || 1; camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h, false); pipeline.resize(); };
-  applyFinish(); new ResizeObserver(resize).observe(view); resize();
+  const sizing = frameSize(view, renderer, camera, pipeline,
+    () => qualityLock ? 2 : Math.min(window.devicePixelRatio, lightOn ? 1 : 2));
+  applyFinish();
+  new ResizeObserver(sizing.request).observe(view);
+  sizing.apply();
 
-  // the character (a stand-in capsule until a GLB is opened)
+  // The built-in articulated figure is hidden immediately on a successful GLB load.
   const player = new THREE.Group(), avatar = new THREE.Group();
   player.add(avatar); scene3.add(player);
-  const proxy = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.34, 0.75, 5, 12), new THREE.MeshStandardMaterial({ color: '#e8643c', roughness: 0.6 }));
-  body.position.y = 0.72; body.castShadow = true;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 16, 12), new THREE.MeshStandardMaterial({ color: '#f3d9bf', roughness: 0.7 }));
-  head.position.y = 1.5; head.castShadow = true;
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 0.16), new THREE.MeshStandardMaterial({ color: '#2d3a45' }));
-  nose.position.set(0, 1.52, 0.26);
-  proxy.add(body, head, nose); avatar.add(proxy);
+  const guide = guideFigure(), proxy = guide.group;
+  avatar.add(proxy);
   const fill = characterFill(player.matrixWorld); fill.install(proxy);
   const lantern = new THREE.PointLight('#ffd8a8', 0, 13, 1.5);           // A small light near the character at night. It is not a child of the character, so the number of lights stays the same when the reflection is drawn
 
+  // First entry into view can block on linking a previously unseen shader.
+  // Submit only these variants after the corresponding first draw, while
+  // the render target, lights and global clipping still match that pass.
+  let primeMain=false, primeWet=false;
+  function primeStreet(view, wet) {
+    if (wet ? !primeWet : !primeMain) return;
+    if (wet) primeWet=false; else primeMain=false;
+    const batch=new THREE.Group(), seen=new Set();
+    const collect=o=>{
+      if (!o.isMesh || !o.material?.isMeshStandardMaterial) return;
+      if (wet ? o.name!=='Bicycles' && o.name!=='Vending glass' : o.name!=='Lot weeds') return;
+      const key=o.name+':'+!!o.isInstancedMesh+':'+!!o.instanceColor;
+      if (seen.has(key)) return;
+      seen.add(key);
+      // Borrow references only. Object3D.add would reparent the actual props.
+      batch.children.push(o);
+    };
+    world.city.traverse(collect);
+    world.environment.traverse(collect);
+    if (!batch.children.length) return;
+    // r180 defers the link check and uniform lookup until first use.
+    // Resolve only the selected programs once while the city is opening.
+    const materials=renderer.compile(batch,view,scene3);
+    for (const mat of materials || []) {
+      renderer.properties?.get(mat)?.currentProgram?.getUniforms?.();
+    }
+  }
+  function primeMainStreet() { primeStreet(camera,false); }
   let world = null, policy = 'free', spawn = null, following = true;
   let mixer = null, actions = {}, active = null, mode = null, model = null, modelTurn = 0, loadVersion = 0;
-  let velocity = 0, grounded = true, jumpRequested = false, recording = null, avatarCredit = '';
+  let velocity = 0, grounded = true, jumpRequested = false, recording = null, avatarCredits = [];
   const keys = new Set();
+  // An embedding can provide a thumb stick without synthesising keys.
+  // Both input methods share camera-relative movement, collision and gait.
+  let padX=0,padZ=0,padRun=false;
+  function walkInput(right=0,forward=0,run=false) {
+    padX=Number.isFinite(right)?Math.max(-1,Math.min(1,right)):0;
+    padZ=Number.isFinite(forward)?Math.max(-1,Math.min(1,forward)):0;
+    padRun=!!run && !!(padX||padZ);
+  }
+  function requestJump(){jumpRequested=true;}
 
   function animate(next) {
     if (mode === next) return;
@@ -113,27 +156,48 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
     return limit;
   }
   let wantDistance = 8, lastDistance = -1;
-  function resetPosition() {
-    spawn = surface().spawn(policy);
+  let approach=null;
+  function placeAtEntrance(point){
+    approach=point;
+    if (!model) guide.reset();
+    spawn=point?[point.x,point.z]:surface().spawn(policy);
     player.visible = Boolean(spawn);
     if (!spawn) return onStatus('status.noSpawn');
     player.position.set(spawn[0], surface().groundAt(spawn[0], spawn[1], null), spawn[1]);
-    velocity = 0; grounded = true; player.rotation.y = heading = 0;
+    velocity = 0; grounded = true; wasGrounded = true; sound?.reset(world); player.rotation.y = heading = 0;
     if (following) setCamera('follow');
+  }
+  function resetPosition() {
+    const site=namedDestination(world.scene.name,walkingEntrances(world.surface));
+    placeAtEntrance(approachPoint(world.surface,policy,site));
+  }
+  function visitEntrance(id){
+    if(!world)return false;
+    const site=walkingEntrances(world.surface).find(m=>m.id===id);
+    const point=approachPoint(world.surface,policy,site);
+    if(!point)return false;
+    const already=following;
+    placeAtEntrance(point);
+    if(!already)setCamera('follow');
+    return true;
   }
   function setCamera(kind) {
     following = kind === 'follow';
     controls.enablePan = !following;
-    if (world) world.fog.density = world.fogDensity * (following ? 1 : 0.3);
+    // A pedestrian can look up at roofs and towers. Orbit mode still
+    // stops above the horizon, and the ground guard runs after controls.
+    controls.maxPolarAngle = Math.PI * (following ? .615 : .495);
+    if (world) world.fog.density = world.fogDensity * fogFactor();
     if (following) {
       controls.maxDistance = 60;
-      controls.target.copy(player.position).add(new THREE.Vector3(0, 1.3, 0));
-      // Put the camera in the direction with the clearest view so buildings do not hide it, and face the character the other way (where it will go)
-      let best = 0, bestRun = -1;
-      const walkRun = (dx, dz, limit) => { for (let d = 0.6; d <= limit; d += 0.6) if (!surface().canWalk(player.position.x + dx * d, player.position.z + dz * d, null, policy)) return d - 0.6; return limit; };
-      for (let k = 0; k < 24; k++) { const a = k / 24 * Math.PI * 2, run = Math.min(8, clearRun(player.position.x, player.position.z, Math.sin(a), Math.cos(a), 14)) + walkRun(-Math.sin(a), -Math.cos(a), 30) * 0.6; if (run > bestRun) { bestRun = run; best = a; } }
-      const back = Math.min(7.5, Math.max(2.5, clearRun(player.position.x, player.position.z, Math.sin(best), Math.cos(best), 14) - 0.6));
-      camera.position.copy(controls.target).add(new THREE.Vector3(Math.sin(best) * back, 1.2 + back * 0.22, Math.cos(best) * back));
+      const front=approach&&Math.hypot(player.position.x-approach.x,player.position.z-approach.z)<.15;
+      const lift=front?(approach.lift||0):0;
+      controls.target.copy(player.position).add(new THREE.Vector3(0,front?1.92+1.25*lift:1.3,0));
+      const best=front?approach.yaw:arrivalHeading(surface(),player.position,policy,[
+        ...(world.surface.landmarkSites||[]), ...(world.surface.ridePads||[])
+      ],clearRun);
+      const back = Math.min(6.0, Math.max(2.5, clearRun(player.position.x, player.position.z, Math.sin(best), Math.cos(best), 14) - 0.6));
+      camera.position.copy(controls.target).add(new THREE.Vector3(Math.sin(best) * back, front?.132-lift*back:.19+back*.094, Math.cos(best) * back));
       player.rotation.y = heading = best + Math.PI;
       rig.reset({ x: player.position.x, y: player.position.y, z: player.position.z, heading });
       wantDistance = camera.position.distanceTo(controls.target); lastDistance = -1;
@@ -145,7 +209,16 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
     }
     controls.update();
   }
+  const lightingFor=look=>({...(FINISH_LIGHT[finishMode]?.[look]||{}),...(globalThis.hakoniwaLook?.light||{})});
+  const fogFactor=()=>following?1:world.preset?.architecturalDetail?.22:.3;
+  function paintSky(look) {
+    const lighting=lightingFor(look);
+    skyDome?.paint(look,world.sunDirection,{...world.skyTint,...lighting.sky});
+  }
+  const gardenView=vistaCache();
+  let resumeGarden=0;
   function dressWorld() {
+    resumeGarden=0;gardenView.invalidate(!world?.glazing?.vista);
     world.urbanNight?.(finishMode === 'real');
     fill.update(world);
     surfaceFinish(world.city, finishMode === 'real');                                              // swap the sky and ambient light to match the current finish
@@ -153,7 +226,7 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
     const on = finishMode !== 'plain';
     world.paintedSky.visible = !on;
     if (on) {
-      const L = { ...(FINISH_LIGHT[finishMode]?.[world.look] || {}), ...(globalThis.hakoniwaLook?.light || {}) };      // (hakoniwaLook: tuning from the console; call game.setFinish again to apply)
+      const L = lightingFor(world.look);      // (hakoniwaLook: tuning from the console; call game.setFinish again to apply)
       skyDome = createSkyDome(renderer, world.look, world.sunDirection, { ...world.skyTint, ...(L.sky || {}) });
       scene3.add(skyDome.mesh);
       scene3.environment = skyDome.environment; scene3.environmentIntensity = skyDome.intensity * 0.7 * (L.env ?? 1);   // less light from all round, so that shadows read as shadows
@@ -166,8 +239,41 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
     } else { scene3.environment = null; world.hemi.intensity /= (world.hemi.userData.scale ?? 1); world.hemi.userData.scale = 1; world.sun.intensity /= (world.sun.userData.scale ?? 1); world.sun.userData.scale = 1; world.hemi.userData.bounce = null; world.hemi.userData.skyMix = null; if (world.hemi.userData.baseSky) world.hemi.color.copy(world.hemi.userData.baseSky); }
   }
   let backdropOn = null;                                              // The backdrop is off by default (the page's checkbox turns it on). While null, the preset decides
+  // Distance-culled batches are static leaves. Three otherwise composes
+  // their transforms on every frame, even when no pass can see them.
+  let drawingCity = false;
+  // In a render pass, adjacent static batches usually share a parent.
+  // Test that parent once per run of siblings. Only identity-on-identity
+  // transforms can bypass both local and world matrix writes.
+  const originMatrix=new THREE.Matrix4();
+  let lastParent=null,parentAtOrigin=false;
+  function updateDetailMatrix(force) {
+    if (drawingCity && !this.children.length) {
+      if (!this.visible && this.userData.cull) return;
+      // World-space batches have identity local transforms. Copy the actual
+      // parent (including export/camera offsets), never assume it is identity.
+      const p=this.position,q=this.quaternion,s=this.scale;
+      if (this.matrixAutoUpdate && this.matrixWorldAutoUpdate && this.parent &&
+          p.x===0 && p.y===0 && p.z===0 && q.x===0 && q.y===0 && q.z===0 && q.w===1 &&
+          s.x===1 && s.y===1 && s.z===1) {
+        if(lastParent!==this.parent){
+          lastParent=this.parent;
+          parentAtOrigin=lastParent.matrixWorld.equals(originMatrix);
+        }
+        if(parentAtOrigin && this.hakoAtOrigin && !this.matrixWorldNeedsUpdate)return;
+        this.matrix.identity();
+        this.matrixWorld.copy(this.parent.matrixWorld);
+        this.hakoAtOrigin=parentAtOrigin;
+        this.matrixWorldNeedsUpdate=false;
+        return;
+      }
+    }
+    this.hakoAtOrigin=false;
+    THREE.Object3D.prototype.updateMatrixWorld.call(this,force);
+  }
   function setWorld(next, { keep = false } = {}) {
     const stay = keep && world && spawn ? { x: player.position.x, z: player.position.z, offset: camera.position.clone().sub(controls.target), target: controls.target.clone(), facing: heading } : null;
+    approach=null;
     if (world) { scene3.remove(world.city, world.environment); }
     // Reflection uniforms belong to the old town. Release unused render
     // targets on a weather or map change, even if their size is unchanged.
@@ -175,8 +281,14 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
     if (!next.ground?.wetReflection) pavementTarget.dispose();
     if (!next.water?.userData.reflection) mirror.target.dispose();
     auto.frames = 0; auto.time = 0; auto.skip = true; if (!lightOn) { auto.step = 0; auto.good = 0; }   // a new town is measured afresh
-    world = next; if (backdropOn != null) world.setBackdrop?.(backdropOn); world.setLight?.(lightOn);
+    world = next; wasGrounded=true; sound?.reset(next); if (backdropOn != null) world.setBackdrop?.(backdropOn); world.setLight?.(lightOn);
     scene3.add(world.city, world.environment);
+    primeMain=primeWet=true;
+    world.city.traverse(o=>{
+      if (o.isMesh && !o.isSkinnedMesh && !o.children.length &&
+          o.updateMatrixWorld===THREE.Object3D.prototype.updateMatrixWorld)
+        o.updateMatrixWorld=updateDetailMatrix;
+    });
     scene3.fog = world.fog;
     renderer.toneMappingExposure = world.exposure;
     dressWorld();
@@ -188,7 +300,7 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
       heading = stay.facing; velocity = 0; grounded = true;
       if (following) { controls.target.copy(player.position).add(new THREE.Vector3(0, 1.3, 0)); camera.position.copy(controls.target).add(stay.offset); rig.reset({ x: at[0], y: player.position.y, z: at[1], heading }); lastDistance = -1; }
       else { controls.target.copy(stay.target); camera.position.copy(stay.target).add(stay.offset); }
-      world.fog.density = world.fogDensity * (following ? 1 : 0.3);
+      world.fog.density = world.fogDensity * fogFactor();
       controls.update();
       return;
     }
@@ -206,7 +318,7 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
     keys.add(event.code);
   });
   window.addEventListener('keyup', event => keys.delete(event.code));
-  const clearKeys = () => { keys.clear(); jumpRequested = false; };
+  const clearKeys = () => { keys.clear(); walkInput(); jumpRequested = false; };
   canvas.addEventListener('blur', clearKeys); window.addEventListener('blur', clearKeys);
   // After a setting is changed (time of day, weather, a slider, opening a file) the keyboard goes back to the view. Otherwise it stays on the control
   // just used, and the arrow keys change that control instead of moving the character — which looks as if the character had stopped working.
@@ -222,21 +334,27 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
   // Uses animations whose names start with idle / walk / run / jump (Idle_preview, Walk and so on).
   async function loadAvatar(buffer, { height: wanted = 1.7 } = {}) {
     const version = ++loadVersion;
-    const data = await new GLTFLoader().parseAsync(buffer, '');
-    if (version !== loadVersion) return null;
-    const incoming = data.scene, box = new THREE.Box3().setFromObject(incoming, true), height = box.max.y - box.min.y;
-    if (!Number.isFinite(height) || height < 1e-5) throw new Error(t('status.noHeight'));
+    const {data,atlas}=await parseAvatar(GLTFLoader,buffer);
+    const incoming = data.scene;
+    if (version !== loadVersion) { disposeAvatar(incoming); return null; }
+    const box = new THREE.Box3().setFromObject(incoming, true), height = box.max.y - box.min.y;
+    if (!Number.isFinite(height) || height < 1e-5) {
+      disposeAvatar(incoming);
+      throw new Error(t('status.noHeight'));
+    }
     const center = box.getCenter(new THREE.Vector3()), scale = wanted / height, holder = new THREE.Group();
     holder.scale.setScalar(scale);
     holder.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
     holder.add(incoming);
-    fill.install(incoming, wanted);
-    incoming.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
-    mixer?.stopAllAction();
-    if (model) avatar.remove(model);
-    model = holder; avatar.add(model); proxy.visible = false; avatar.rotation.y = modelTurn = 0;
-    mixer = new THREE.AnimationMixer(incoming); actions = {};
-    const assigned = {};
+    const owner = new THREE.AnimationMixer(incoming), clips = {}, assigned = {};
+    // Keep facial motion independent of locomotion crossfades and reassignment.
+    if (data.parser.json.asset.extras?.takanyan === 'HD-03') {
+      const life = data.animations.findIndex(c => c.name === 'Takanyan_Life');
+      if (life >= 0) {
+        const [clip] = data.animations.splice(life, 1);
+        owner.clipAction(clip, incoming, THREE.AdditiveAnimationBlendMode).play();
+      }
+    }
     const bindClip = (state, clip) => {
       assigned[state] = data.animations.indexOf(clip);
       if (!clip) return;
@@ -248,15 +366,25 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
         if (Math.hypot(v[last] - v[0], v[last + 2] - v[2]) * scale < wanted * 0.12) continue;
         for (let i = 0; i < v.length; i += 3) { v[i] = v[0]; v[i + 2] = v[2]; }
       }
-      const action = mixer.clipAction(inPlace);
+      const action = owner.clipAction(inPlace);
       if (state === 'jump') { action.setLoop(THREE.LoopOnce, 1); action.clampWhenFinished = true; }
-      actions[state] = action;
+      clips[state] = action;
     };
     for (const [state, patterns] of Object.entries({ idle: [/^idle/i, /stand/i], walk: [/^walk/i, /^jog/i], run: [/^run/i, /^jog/i], jump: [/^jump/i, /jump/i] })) {
       const clip = patterns.map(p => data.animations.find(a => p.test(a.name))).find(Boolean) || namedMotion(data.animations, state);
       bindClip(state, clip);
     }
-    const owner = mixer;
+    // Keep the current character playable until its replacement is ready.
+    incoming.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+    fill.install(incoming,wanted,atlas);
+    if (model) {
+      mixer.stopAllAction();
+      mixer.uncacheRoot(mixer.getRoot());
+      avatar.remove(model);
+      disposeAvatar(model);
+    }
+    model = holder; avatar.add(model); proxy.visible = false; avatar.rotation.y = modelTurn = 0;
+    mixer = owner; actions = clips;
     api.avatarMotions = {
       names: data.animations.map(a => a.name), assigned,
       assign(state, index) {
@@ -276,7 +404,7 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
       }
     };
     const extras = data.parser.json.asset?.extras;                       // if the motion needs a licence notice, put it in recordings
-    avatarCredit = extras?.motion_license ? [extras.motion_credit || extras.credit || 'Character motion', extras.motion_license].join(' · ') : '';
+    avatarCredits = motionCredits(extras);
     mode = active = null; animate('idle');
     return Object.keys(actions);
   }
@@ -304,7 +432,7 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
     frame(performance.now());
     const out = document.createElement('canvas'); out.width = canvas.width; out.height = canvas.height;
     const ctx = out.getContext('2d'); ctx.drawImage(canvas, 0, 0);
-    const lines = [...credits, avatarCredit].filter(Boolean);
+    const lines = [...credits, ...avatarCredits].filter(Boolean);
     if (lines.length) {
       const size = Math.max(11, Math.round(out.height / 68)), leading = size * 1.34;
       ctx.font = `${size}px system-ui, sans-serif`;
@@ -319,7 +447,10 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
     return new Promise(resolve => out.toBlob(resolve, 'image/png'));
   }
 
-  async function exportGLB() { return new GLTFExporter().parseAsync(world.city, { binary: true }); }
+  async function exportGLB() {
+    const active=world, write=()=>new GLTFExporter().parseAsync(active.city,{binary:true});
+    return active.treeDetail?active.treeDetail.fullResolution(write):write();
+  }
 
   function startRecording(credits = []) {
     if (recording) return;
@@ -333,7 +464,7 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
     const done = new Promise(resolve => { recorder.onstop = () => { stream.getTracks().forEach(t => t.stop()); recording = null; resolve(chunks.length ? new Blob(chunks, { type: recorder.mimeType || 'video/webm' }) : null); }; });
     recorder.start(1000);
     const timer = setTimeout(() => recorder.state !== 'inactive' && recorder.stop(), 180000);
-    if (avatarCredit) credits = [...credits, avatarCredit];
+    if (avatarCredits.length) credits = [...credits, ...avatarCredits];
     recording = { target, context, track, credits, last: -Infinity, stop: () => { clearTimeout(timer); if (recorder.state !== 'inactive') recorder.stop(); return done; }, done };
     return recording;
   }
@@ -345,18 +476,27 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
     clipOn: [], clipOff: [new THREE.Plane(new THREE.Vector3(0, 1, 0), 1e6)],       // keep exactly one clipping plane at all times (adding and removing one each frame switches materials, which causes flicker and load)
     bias: new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1), look: new THREE.Vector3(), up: new THREE.Vector3() };
   mirror.clipOn.push(mirror.plane); renderer.clippingPlanes = mirror.clipOff;
+  const pose=posePair();
+  let sharingPose=false;
   const pavementTarget = new THREE.WebGLRenderTarget(2,2, {
     type: renderer.extensions.has('EXT_color_buffer_float') ? THREE.HalfFloatType : THREE.UnsignedByteType
   });
   // Keep the projection paired with its image. Never interpolate between
   // different cameras. A small walking step may share one wet-road pass.
   const wetView={position:new THREE.Vector3(),person:new THREE.Vector3(),q:new THREE.Quaternion(),u:null};
+  const reuseWater=waterSample();
+  // The renderer already clears reflection targets on a normal pass.
+  function drawReflection(view) {
+    if (!(renderer.autoClear && renderer.autoClearColor && renderer.autoClearDepth && renderer.autoClearStencil)) renderer.clear();
+    renderer.render(scene3, view);
+  }
   function renderMirror(pavement=false) {
     const water = world.water, ground = world.ground;
     const u = pavement ? ground?.wetReflection : water?.userData.reflection;
     if (!u) return;
     const target=pavement ? pavementTarget : mirror.target;
-    const level=pavement ? world.surface.heightAt(player.position.x,player.position.z) : water.userData.level;
+    const level=pavement ? world.surface.heightAt(player.position.x,player.position.z) :
+      (water.mirrorLevel?.(camera) ?? water.userData.level);
     if(pavement){
       if(lightOn || !Number.isFinite(level) || camera.position.y-level>14){
         u.uReflStrength.value=lightOn && finishMode==='real' && camera.position.y-level<14 ? -1 : 0;return;}
@@ -383,14 +523,25 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
         wetView.width=tw; wetView.height=th; wetView.fov=camera.fov;
       }
     }
+    if(!pavement && !water.userData.seaBeyond && water.distanceInView) {
+      camera.updateMatrixWorld();
+      const distance=water.distanceInView(camera);
+      const live=grounded && filmClock==null && !qualityLock && !recording && following;
+      const reuse=reuseWater(live?u:null,previous,camera,level,tw,th,distance,
+        !!world.surface.gardenCourt && !!water.mirrorLevel);
+      if(distance===Infinity){u.uReflStrength.value=0;return;}
+      if(reuse && u.uReflStrength.value>0)return;
+    }
     const v = mirror.camera;
     camera.getWorldDirection(mirror.look).add(camera.position); mirror.look.y = 2 * level - mirror.look.y;
     v.position.set(camera.position.x, 2 * level - camera.position.y, camera.position.z);
     mirror.up.set(0, 1, 0).applyQuaternion(camera.quaternion); mirror.up.y *= -1;
     v.up.copy(mirror.up); v.lookAt(mirror.look);
     v.near = camera.near; v.far = camera.far; v.projectionMatrix.copy(camera.projectionMatrix); v.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
-    v.updateMatrixWorld(); v.matrixWorldInverse.copy(v.matrixWorld).invert();
+    v.updateMatrixWorld(); // Camera also updates matrixWorldInverse.
     u.uReflMatrix.value.copy(mirror.bias).multiply(v.projectionMatrix).multiply(v.matrixWorldInverse);
+    const fitted=!pavement && !water.userData.seaBeyond &&
+      water.distanceInView?.fit?.(v,u.uReflMatrix.value,target);
     mirror.plane.constant = -(level + 0.03);
     const auto = renderer.shadowMap.autoUpdate, hidden = pavement ? [water,ground,puffs].filter(Boolean) : [water,puffs,player];
     // The distant ocean shares the water shader. It must not sample its
@@ -402,13 +553,24 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
     renderer.shadowMap.autoUpdate = false; renderer.clippingPlanes = mirror.clipOn;
     for (const o of hidden) o.userData.wasVisible = o.visible, o.visible = false;
     const parentTarget=renderer.getRenderTarget();
-    try { renderer.setRenderTarget(target); renderer.clear(); renderer.render(scene3, v); }
+    if(pavement){
+      // Preserve the full viewport and mirrored projection. The sampler can
+      // only reach the guarded rows, even if this texture is reused.
+      const rows=wetRows(v,level,th);
+      target.scissor.set(0,0,tw,rows);
+      target.scissorTest=rows<th;
+    }
+    if(pavement && drawingCity && model){sharingPose=true;pose.begin(model);}
+    try { renderer.setRenderTarget(target); drawReflection(v); if (pavement && primeWet) primeStreet(v,true); }
     finally {
+      if(pavement)target.scissorTest=false;
+      if(fitted)target.viewport.set(0,0,tw,th);
       renderer.setRenderTarget(parentTarget);
       for(const o of hidden)o.visible=o.userData.wasVisible;
       renderer.clippingPlanes=mirror.clipOff; renderer.shadowMap.autoUpdate=auto;
     }
     u.uRefl.value = target.texture; u.uReflStrength.value = pavement && finishMode === 'real' ? 1 : world.look === 'night' ? 1.0 : 0.75;
+    return true;
   }
   // One planar pass, independent of pane count. Choose a front-facing
   // street elevation near the centre of the view. Distant glass uses the sky.
@@ -533,11 +695,21 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
     }
   }
   // Keep reflection cameras, export and shadow casters independent.
+  let contactReady=false;
   scene3.onBeforeRender=(_renderer,_scene,view)=>{
-    if(world)fill.contact(world,player,model,finishMode==='real');
+    // The wet pass and main view use the same world-space foot positions.
+    // Water hides the avatar, so it cannot provide the main view's contact.
+    if(world && (!drawingCity || !contactReady)){
+      fill.contact(world,player,model || proxy,finishMode==='real');
+      contactReady=drawingCity && _renderer.getRenderTarget()===pavementTarget;
+    }
     if(view===camera && world){
       prepareShadow();
-      world.visibility?.hide(view);
+      // Secondary views sample the previous shadow map from other
+      // directions. Keep the complete map whenever they can be visible.
+      const extra=mirror.on&&(world.water?.userData.reflection?.uReflStrength?.value>0||
+        world.ground?.wetReflection?.uReflStrength?.value>0||world.glazing?.vista);
+      world.visibility?.hide(view,null,world.sun,!extra&&!qualityLock&&!recording&&filmClock==null&&following);
     }
     else if(view===mirror.camera)
       world?.visibility?.hide(view,mirror.plane);
@@ -614,7 +786,7 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
       for(const m of hidden)m.visible=false;
       mirror.plane.copy(facadePlane);mirror.plane.constant-=.14;
       renderer.clippingPlanes=mirror.clipOn;renderer.shadowMap.autoUpdate=false;
-      renderer.setRenderTarget(streetTarget);renderer.clear();renderer.render(scene3,v);
+      renderer.setRenderTarget(streetTarget);drawReflection(v);
       u.uStreet.value=streetTarget.texture;u.uStreetOn.value=1;
       lastGlass.uniforms=u;lastGlass.time=previous;
       lastGlass.position.copy(player.position);lastGlass.eye.copy(camera.position);
@@ -630,14 +802,16 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
   let previous = performance.now();
   const forward = new THREE.Vector3(), right = new THREE.Vector3(), direction = new THREE.Vector3(), shift = new THREE.Vector3();
   function frame(now) {
+    sizing.apply();
     const dt = Math.min(Math.max((now - previous) / 1000, 0), 0.05);
     previous = now;
     if (world) {
       world.walkSurface?.prepare(player.position);
-      let mx = 0, mz = 0;
+      let mx = padX, mz = padZ;
       for (const code of keys) if (MOVE_KEYS[code]) { mx += MOVE_KEYS[code][0]; mz += MOVE_KEYS[code][1]; }
-      const run = keys.has('ShiftLeft') || keys.has('ShiftRight'), moving = Boolean(mx || mz);
+      const run = padRun || keys.has('ShiftLeft') || keys.has('ShiftRight'), moving = Boolean(mx || mz);
       if (spawn) {
+        const startX=player.position.x, startZ=player.position.z;
         if (jumpRequested && grounded) { velocity = 6.2; grounded = false; }
         jumpRequested = false;
         if (moving) {
@@ -660,7 +834,7 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
         if (grounded && moving && run && (puffTimer -= dt) <= 0) { puffTimer = 0.07; puffs.userData.emit(underfoot(), player.position.x, player.position.y, player.position.z, 2, [direction.x * 10, direction.z * 10]); }
         wasGrounded = grounded;
         animate(!grounded ? 'jump' : moving ? (run ? 'run' : 'walk') : 'idle');
-        if (!model) { body.position.y = 0.72 + (moving && grounded ? Math.abs(Math.sin(now / (run ? 70 : 110))) * 0.07 : 0); }
+        if (!model) guide.update(dt, Math.hypot(player.position.x-startX,player.position.z-startZ), run, grounded);
       }
       mixer?.update(dt);
       puffs.userData.update(dt);
@@ -684,6 +858,8 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
         } else lastDistance = now3;
       }
       world.update(dt, following ? player.position : controls.target, camera.position);
+      if(sound?.enabled)sound.tick(dt,spawn?player.position:null,grounded,run,
+        moving&&active&&(active===actions.walk||active===actions.run)?active:null,camera);
       if (finishMode !== 'plain') stabiliseSunShadow(world.sun);
       advanceWind(dt); skyDome?.update(camera);
     }
@@ -692,7 +868,10 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
       const s = surface(), reach = camera.near * 1.3 + 0.6; let floor = -Infinity;
       for (const [ox, oz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) { const x = camera.position.x + ox * reach, z = camera.position.z + oz * reach; floor = Math.max(floor, s.wet.at(x, z) ? s.originalAt(x, z) : s.heightAt(x, z)); }
       floor += 0.45 + camera.near * 0.75;
-      if (camera.position.y < floor) camera.position.y = floor;
+      if (camera.position.y < floor) {
+        camera.position.y = floor;
+        if(following)camera.lookAt(controls.target);
+      }
     }
     { const d = camera.position.distanceTo(controls.target), near = Math.min(12, Math.max(0.2, d * 0.03)); if (Math.abs(camera.near - near) > near * 0.05) { camera.near = near; camera.updateProjectionMatrix(); } }   // seen from far away, raise the near plane to stop overlapping faces flickering
     lantern.position.set(player.position.x, player.position.y + 2.3, player.position.z);
@@ -703,14 +882,38 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
       // Light shafts: when the sun is low and in or near the frame
       const dir = world.sunDirection, low = Math.min(1, Math.max(0, (0.55 - dir.y) / 0.35)), c = world.preset.conditions || {};
       sunPoint.copy(camera.position).addScaledVector(dir, 2000).project(camera);
-      const ahead = sunPoint.z < 1 && Math.abs(sunPoint.x) < 1.6 && Math.abs(sunPoint.y) < 1.6;
-      pipeline.setShafts(sunPoint.x * 0.5 + 0.5, sunPoint.y * 0.5 + 0.5, ahead && world.look === 'sunny' && c.weather !== 'cloudy' ? low * 0.85 : 0, world.sun.color);
+      // Fade the scatter field before the sun leaves the extended view.
+      const edge = Math.max(Math.abs(sunPoint.x),Math.abs(sunPoint.y));
+      const visibility = sunPoint.z < 1 ? 1 - THREE.MathUtils.smoothstep(edge,1.10,1.60) : 0;
+      pipeline.setShafts(sunPoint.x * 0.5 + 0.5, sunPoint.y * 0.5 + 0.5, visibility>0 && world.sun.intensity>0 && world.look === 'sunny' && c.weather !== 'cloudy' ? low * visibility * 0.85 : 0, world.sun.color,
+        world.look==='sunny' && c.weather!=='cloudy' && world.sun.intensity>0 ? dir : null);
     }
-    if (world) { reflectStreet(); renderMirror(); if(world.ground?.wetReflection) renderMirror(true); }
-    pipeline.render(scene3, camera);
+    const autoWorld = scene3.matrixWorldAutoUpdate;
+    lastParent=null;
+    drawingCity = true;
+    try {
+      if (world) {
+        world.treeDetail?.select(qualityLock||recording||filmClock!=null?null:camera,mirror.camera);
+        reflectStreet();renderMirror();
+        // A fresh pavement pass updated all visible nodes. A cached pass
+        // leaves the main camera responsible for the frame's transforms.
+        if (world.ground?.wetReflection && renderMirror(true)) scene3.matrixWorldAutoUpdate=false;
+      }
+      panes.begin(world?.glazing);
+      pipeline.render(scene3, camera, primeMain ? primeMainStreet : null, world?.sun);
+    } finally {
+      if(sharingPose){pose.end();sharingPose=false;}
+      panes.end();
+      lastParent=null;
+      contactReady=false;
+      drawingCity = false;
+      scene3.matrixWorldAutoUpdate = autoWorld;
+    }
+    if(world?.glazing?.vista&&finishMode==='real'&&!lightOn&&mirror.on&&(!resumeGarden||performance.now()>=resumeGarden))
+    { resumeGarden=0;gardenView.prepare(world.glazing.vista,renderer,scene3,camera,player,puffs); }
     // Sample live frames only. Ignore scene warmup, tab switches, fixed-step
     // capture and recording. The player can still lock full quality explicitly.
-    if (world && filmClock == null && !qualityLock && !recording && auto.step < 2 &&
+    if (world && filmClock == null && !qualityLock && !recording && auto.step < .5 && !lightOn &&
         !globalThis.hakoniwaNoAutoLight && document.visibilityState === 'visible') {
       const elapsed = now - auto.last;
       auto.last = now;
@@ -726,10 +929,8 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
           const next = frameBudgetStep(auto.step, fps, lightOn);
           if (next !== auto.step) {
             auto.step = next; auto.skip = true;
-            if (next === .5) world.setLight?.(false, 3072);
-            else {
-              if (next === 1) { mirror.on = false; api.setLight(true); }
-              else setFinish('plain');
+            if (next === .5) {
+              world.setLight?.(false, 3072);
               onAutoLight(next, Math.round(fps));
             }
           }
@@ -757,18 +958,43 @@ export function createGame(view, { onStatus = () => {}, onAutoLight = () => {}, 
   // goTo(x, z): put the character down at a place in the town (east x, south z, as the bottom bar shows them). up: start from that height, so that one lands
   // on a deck or a platform there instead of on the ground beneath it.
   function goTo(x, z, up = null) { if (!world || !Number.isFinite(x) || !Number.isFinite(z)) return false; const half = world.scene.size / 2 - 1; x = Math.max(-half, Math.min(half, x)); z = Math.max(-half, Math.min(half, z));
-    let at = [x, z]; if (!surface().canWalk(x, z, surface().groundAt(x, z, up), policy)) { const out = surface().nearestFree(x, z, policy); if (out) at = out; }
+    let at = [x, z]; if (!surface().canWalk(x, z, surface().groundAt(x, z, up), policy)) { const out = surface().nearestFree(x, z, policy); if (!out) return false; at = out; }
+    if (!model) guide.reset();
+    approach=null; spawn=at; player.visible=true; wasGrounded=true; sound?.reset(world);
     player.position.set(at[0], surface().groundAt(at[0], at[1], up), at[1]); velocity = 0; grounded = true; setCamera('follow'); return true; }
   // face(dx, dz): turn the character to look that way (dx to the east, dz to the south). The camera is left where it is.
   function face(dx, dz) { if (!Number.isFinite(dx) || !Number.isFinite(dz) || !(dx || dz)) return false; heading = Math.atan2(dx, dz); player.rotation.y = heading;
     rig.reset({ x: player.position.x, y: player.position.y, z: player.position.z, heading }); return true; }
-  const api = { renderer, camera, controls, pipeline, player, canvas, setWorld, goTo, face,
+  const api = { sound, walkInput, requestJump, renderer, camera, controls, pipeline, player, canvas, setWorld, goTo, visitEntrance, face,
     setQualityLock(on) {
       qualityLock = !!on;
       Object.assign(auto, { step: 0, frames: 0, time: 0, good: 0, skip: true, last: performance.now() });
       api.setLight(false);
     },
-    setLight(on) { lightOn = !!on && !qualityLock; renderer.setPixelRatio(qualityLock ? 2 : Math.min(window.devicePixelRatio, lightOn ? 1 : 2)); resize(); world?.setLight?.(lightOn); }, setCamera, resetPosition, loadAvatar, turnAvatar, exportGLB, takePhoto, loadModels, startRecording, setFinish, stepFrame, keys, setBackdrop(on) { backdropOn = on; world?.setBackdrop?.(on); }, setOutline(amount) { pipeline.setOutline(amount); }, setReflections(on) { mirror.on = on; }, setBlur(amount) { blur = amount; }, setFov(deg) { baseFov = deg; if (!following) { camera.fov = deg; camera.updateProjectionMatrix(); } }, previewTime(hour) { if (world) renderer.toneMappingExposure = world.previewTime(hour); },
+    setLight(on) { lightOn = !!on && !qualityLock; if(lightOn)gardenView.invalidate(true); sizing.request(); world?.setLight?.(lightOn); }, setCamera, resetPosition, loadAvatar, turnAvatar, exportGLB, takePhoto, loadModels, startRecording, setFinish, stepFrame, keys, setBackdrop(on) { backdropOn = on; world?.setBackdrop?.(on); }, setOutline(amount) { pipeline.setOutline(amount); }, setReflections(on) { mirror.on = on; if(!on)gardenView.invalidate(true); }, setBlur(amount) { blur = amount; }, setFov(deg) { baseFov = deg; if (!following) { camera.fov = deg; camera.updateProjectionMatrix(); } }, previewTime(hour,next) { if (world) {
+      // A continuous drag should not capture another garden every frame.
+      if(world.glazing?.vista){gardenView.invalidate();resumeGarden=performance.now()+220;}
+      renderer.toneMappingExposure=world.previewTime(hour,next);
+      if(next) {
+        const weather=next.conditions.weather;
+        paintSky(next.mood.night?'night':weather==='snow'||weather==='rain'?weather:'sunny');
+        world.fog.density=next.mood.fogDensity*fogFactor();
+      } else skyDome?.pointAt(world.sunDirection,world.sun.intensity>0,world.skyTint.moon);
+    } },
+    relight(next) {
+      if(!world?.relight(next))return false;
+      resumeGarden=0;gardenView.invalidate();
+      renderer.toneMappingExposure=world.exposure;
+      world.fog.density=world.fogDensity*fogFactor();
+      wetView.u=lastGlass.uniforms=null;
+      if(skyDome){
+        paintSky(world.look);
+        scene3.environment=skyDome.rebake();
+      }
+      fill.update(world);
+      auto.skip=true;
+      return true;
+    },
     setPolicy(next) { policy = next; if (world && !surface().canWalk(player.position.x, player.position.z, player.position.y, policy)) { const out = surface().nearestFree(player.position.x, player.position.z, policy); if (out) player.position.set(out[0], surface().groundAt(out[0], out[1], null), out[1]); else resetPosition(); } },
     gpu, get world() { return world; }, get following() { return following; }, get recording() { return recording; }, renderOnce: () => frame(performance.now()) };
   return api;

@@ -18,19 +18,32 @@ export function shopFloors(){
     const timber=[2,3,4,6,9,10,11,12,13,19].includes(cell);
     ctx.setTransform(W/width,0,0,H/depth,x,y);
     ctx.fillStyle=colour;ctx.fillRect(0,0,width,depth);
-    const step=timber ? .155 : .42, length=timber?1.32:step;
+    // Short wet-area tiles, wider bookshop boards, narrow cafe planks.
+    const wet=cell===16||cell===17, cafe=cell===3, books=cell===2;
+    const step=wet?.23:books?.205:cafe?.125:timber?.155:.42;
+    const length=books?1.65:cafe?.91:timber?1.32:step;
     for(let u=0;u<width;u+=step){
       for(let v=timber?-rand()*length:0;v<depth;v+=length){
         const start=Math.max(0,v),w=Math.min(step,width-u),h=Math.min(v+length,depth)-start;
         ctx.fillStyle=rand()<.5?'rgba(255,229,190,.08)':'rgba(24,15,10,.09)';
         ctx.fillRect(u,start,w,h);
         ctx.fillStyle='rgba(30,23,18,.46)';
-        ctx.fillRect(u,start,.012,h);ctx.fillRect(u,start,w,.012);
+        ctx.fillRect(u,start,Math.min(w,.012),h);ctx.fillRect(u,start,w,Math.min(h,.012));
+        if(wet && ((Math.round(u/step)+Math.round(v/length))&1)){
+          ctx.fillStyle='rgba(49,94,106,.14)';ctx.fillRect(u,start,w,h);
+        }
         if(timber){
           ctx.fillStyle='rgba(244,209,166,.075)';
-          ctx.fillRect(u+step*rand()*.7,start,.026,h);
+          const grain=w*rand()*.7;
+          ctx.fillRect(u+grain,start,Math.min(.026,w-grain),h);
         }
       }
+    }
+    // Inlay follows the cafe walls. Keep the threshold and aisle unobstructed.
+    if(cafe && width>1.4 && depth>1.2){
+      ctx.fillStyle='rgba(69,36,19,.46)';
+      for(const edge of [.14,width-.19])ctx.fillRect(edge,0,.05,depth-.19);
+      ctx.fillRect(.14,depth-.19,width-.28,.05);
     }
     // Occlusion in the rear corners and light spilling through the glazing.
     for(const [dx,dz] of [[width,0],[0,depth]]){
@@ -52,13 +65,14 @@ export function shopFloors(){
         ctx.fillRect(lo,near,hi-lo,far-near);
       }
     };
-    contact.pool=(t,z,radius)=>{
+    contact.pool=(t,z,radius,strength=1)=>{
       ctx.save();
       ctx.setTransform(W/width,0,0,H/depth,x,y);
       ctx.beginPath();ctx.rect(0,0,width,depth);ctx.clip();
       const u=t-a,v=z+.02;
       const lamp=ctx.createRadialGradient(u,v,0,u,v,radius);
       lamp.addColorStop(0,'#ffdc9663');lamp.addColorStop(.46,'#ffbc612d');lamp.addColorStop(1,'#ffaa4100');
+      ctx.globalAlpha=strength;
       ctx.globalCompositeOperation='screen';ctx.fillStyle=lamp;
       ctx.fillRect(u-radius,v-radius,radius*2,radius*2);
       ctx.restore();

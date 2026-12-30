@@ -281,7 +281,7 @@ export function fillPolygon(grid, rings, value, test) {
 }
 
 // Fills a polyline with width.
-export function strokeLine(grid, points, width, value, test) {
+export function strokeLine(grid, points, width, value, test, write) {
   const { n, cell, half, data } = grid, radius = width / 2;
   for (let s = 1; s < points.length; s++) {
     const [ax, az] = points[s - 1], [bx, bz] = points[s];
@@ -290,7 +290,10 @@ export function strokeLine(grid, points, width, value, test) {
     for (let row = r0; row <= r1; row++) for (let c = c0; c <= c1; c++) {
       const i = row * n + c;
       if (test && !test(data[i])) continue;
-      if (distToSegment((c + 0.5) * cell - half, (row + 0.5) * cell - half, ax, az, bx, bz) <= radius) data[i] = value;
+      if (distToSegment((c + 0.5) * cell - half, (row + 0.5) * cell - half, ax, az, bx, bz) <= radius) {
+        if (write) write(i, value);
+        else data[i] = value;
+      }
     }
   }
 }

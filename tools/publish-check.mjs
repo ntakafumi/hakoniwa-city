@@ -12,7 +12,11 @@ for (const name of readdirSync(join(root, 'src')).filter(n => n.endsWith('.js'))
 try { run('tests/smoke.mjs'); run('tests/shop-context.mjs'); run('tests/regional.mjs'); notes.push('Tests: passed'); } catch (error) { problems.push('Tests failed: ' + (error.stdout || error.message).trim().split('\n').pop()); }
 
 const before = existsSync(join(root, 'dist/hakoniwa.html')) ? readFileSync(join(root, 'dist/hakoniwa.html'), 'utf8') : '';
-run('tools/build-single.mjs');
+if(before.includes('HAKONIWA_DIRECT_PAYLOAD')) {
+  console.error('dist/hakoniwa.html is the local full playable artifact with separately licensed assets. Do not commit it to the source repository. Use the approved release artifact; for a source-only publishing check use a separate clean source checkout or explicitly build --source-only.');
+  process.exit(1);
+}
+run('tools/build-single.mjs','--source-only');
 if (readFileSync(join(root, 'dist/hakoniwa.html'), 'utf8') !== before) notes.push('dist/hakoniwa.html was rebuilt (commit it too)');
 else notes.push('Single-file build: up to date');
 

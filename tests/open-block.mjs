@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import {openBlocks} from '../src/style/open-block.js';
+import {localHousing} from '../src/local-details.js';
+import {C} from '../src/surface.js';
+const scene={size:180};
+const road={points:[[-60,0],[60,0]],width:2,kind:'footpath'};
+const surface={classAt:(x,z)=>Math.abs(z)<=1?C.FOOTPATH:C.LOT,deck:{at:()=>false},wet:{at:()=>false},heightAt:()=>0,railAt:()=>false};
+const plots=(s={},r={},density=1,evidence=()=>false)=>openBlocks(scene,{...surface,...s},new Map([[{...road,...r},'paving']]),()=>density,evidence);
+assert.equal(plots().length,2);
+assert(plots().every(p=>p.kind===2&&p.edge.length));
+assert.deepEqual(plots(),plots());
+assert(plots({classAt:(x,z)=>Math.abs(z)>11?C.BUILDING:surface.classAt(x,z)}).every(p=>p.kind===1));
+assert.equal(plots({},{},.25).length,0);
+assert.equal(plots({},{},1,()=>true).length,0);
+for(const k of ['railAt','cycleAt','forecourtAt','parkAt','rideAt','landmarkWalk','approachAt','underViaduct'])
+  assert.equal(plots({[k]:()=>true}).length,0,k);
+for(const k of ['layer','bridge','tunnel'])assert.equal(plots({},{[k]:true}).length,0);
+for(const k of ['wet','deck'])assert.equal(plots({[k]:{at:()=>true}}).length,0);
+for(const k of [C.FARM,C.PLAY,C.GRASS,C.SAND,C.CEMETERY,C.WATER,C.WOOD,C.PLAZA,C.ARTERIAL])
+  assert.equal(plots({classAt:(x,z)=>Math.abs(z)>1?k:C.FOOTPATH}).length,0);
+assert.equal(plots({heightAt:(x,z)=>z*.22}).length,0);
+const preset={name:'japan-city',architecturalDetail:true,kinds:{house:{facade:'house'}}};
+const profile=(countryCode,center=[25,121])=>localHousing({countryCode,center},preset);
+assert.equal(profile('jp'),null);
+assert.equal(profile('au'),null);
+assert.equal(profile('TW').roofTexture,'metal');
+assert.equal(profile('gb').roofTexture,'slate');
+assert.equal(profile('us',[45,-122]).finish[0],'siding');
+assert.notDeepEqual(profile('fr').roofs,profile('gb').roofs);
+assert.equal(localHousing({countryCode:'gb'},{...preset,name:'custom'}),null);
+assert.equal(localHousing({countryCode:'gb'},{...preset,architecturalDetail:false}),null);
+console.log('Open block exclusions, evidence priority and regional profiles OK');

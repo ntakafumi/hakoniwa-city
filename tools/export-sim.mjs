@@ -32,7 +32,7 @@ const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=sw
 try {
   const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
   page.on('pageerror', e => console.error('page error:', String(e).slice(0, 400)));
-  await page.addInitScript('window.hakoniwaNoAutoLight = true');
+  await page.addInitScript('window.hakoniwaNoAutoLight = true; window.HAKONIWA_START = {lang:"ja"};');
   if (process.env.HAKONIWA_VENDOR) await page.route('**/cdn.jsdelivr.net/**', async route => { const name = route.request().url().split('/').pop();
     try { let body = await readFile(join(process.env.HAKONIWA_VENDOR, name), 'utf8'); if (!['three.module.js', 'three.core.js'].includes(name)) body = body.replaceAll("'./three.module.js'", "'three'").replaceAll("'./BufferGeometryUtils.js'", "'three/addons/utils/BufferGeometryUtils.js'"); await route.fulfill({ status: 200, contentType: 'text/javascript', body }); }
     catch { await route.fulfill({ status: 404, body: '' }); } });

@@ -148,6 +148,39 @@ export function waitingRoofs(stops,scene,surface){
       out.push({x,y,z,rot,posts});break find;
     }
   }
+  if(stops.length>=3){
+    // Continue straight runs only towards another bay, sharing the roof mesh.
+    // Reserve the pole and boarding pocket. Reject an entire span on conflict.
+    for(const roof of [...out]){
+      const {rot,x,z,y}=roof,u=Math.cos(rot),v=-Math.sin(rot);
+      for(const sign of [-1,1]){
+        const toward=(surface.transit?.bays||stops).some(s=>s.shelter!==false&&!s.uncovered &&
+          sign*((s.x-x)*u+(s.z-z)*v)>7 && Math.hypot(s.x-x,s.z-z)<26 &&
+          Math.abs((s.z-z)*u-(s.x-x)*v)<6);
+        if(!toward)continue;
+        for(const sx of [1,.75,.5,.36]){
+          const step=3.175*(1+sx);
+          const X=x+sign*u*step,Z=z+sign*v*step;
+          if(out.some(q=>Math.hypot(q.x-X,q.z-Z)<3.175*((q.sx||1)+sx)-.01)||
+            stops.some(s=>Math.hypot(s.x-X,s.z-Z)<4))continue;
+          const pt=(a,b)=>[X+u*a*sx-v*b,Z+v*a*sx+u*b];
+          const clear=([a,b])=>Math.max(Math.abs(a),Math.abs(b))<scene.size/2-.6 &&
+            !surface.railAt(a,b)&&!surface.deck.at(a,b)&&!surface.wet.at(a,b)&&
+            !surface.parkAt?.(a,b)&&!surface.approachAt?.(a,b)&&!surface.cycleAt?.(a,b)&&
+            !surface.solids.hit(a,b,null,.4)&&Math.abs(surface.heightAt(a,b)-y)<.115 &&
+            !scene.clear?.some(c=>Math.hypot(a-c.x,b-c.z)<c.r+1)&&surface.classAt(a,b)<C.ALLEY;
+          const posts=[pt(-2.02,0),pt(2.02,0)];
+          if(!posts.every(p=>onPaving(...p)&&clear(p)&&stops.every(s=>Math.hypot(s.x-p[0],s.z-p[1])>1.5)))continue;
+          let ok=true;
+          for(let a=-3;a<=3;a+=.5)for(const b of [-1.9,-1,-.4,.42])if(!clear(pt(a,b)))ok=false;
+          if(ok){
+            out.push({x:X,y,z:Z,rot,posts,sx,extension:true});
+            break;
+          }
+        }
+      }
+    }
+  }
   return out;
 }
 
@@ -176,4 +209,58 @@ export function clearWalks(plan,surface){
   }
   plan.walks=clear;
   plan.ready=true;
+}
+
+// Inferred rest areas beside existing paved paths. Keep the centre of the
+// square, entrances and all transport surfaces free. Never modify map data.
+export function restAreas(scene,s,paths,density) {
+  const out=[],limit=Math.min(40,Math.ceil(scene.size/29));
+  const avoid=[...(s.stationSquare?.beds||[]),...(scene.osm?.nodes||[]).filter(p=>/entrance|bus_stop/.test(p.kind))];
+  const half=scene.size/2-6;
+  for(const [road,finish] of paths){
+    if(finish!=='paving'||road.bridge||road.layer||road.tunnel||road.kind==='steps'||!road.width)continue;
+    for(let i=1;i<road.points.length;i++){
+      const [a,b]=road.points[i-1],[c,d]=road.points[i],len=Math.hypot(c-a,d-b);
+      const dx=(c-a)/len,dz=(d-b)/len;
+      for(let u=10;u<len-8;u+=17+(hash2(Math.round(a+u),Math.round(b))%10)){
+        if(out.length>=limit)return out;
+        const X=a+dx*u,Z=b+dz*u,rank=hash2(Math.round(X*2),Math.round(Z*2))>>>0;
+        if(![C.FOOTPATH,C.PROMENADE,C.PLAZA].includes(s.classAt(X,Z)))continue;
+        const first=rank%2?1:-1;
+        for(const side of [first,-first]){
+          const gap=road.width/2+3.5,x=X-side*dz*gap,z=Z+side*dx*gap,y=s.heightAt(x,z);
+          if(Math.max(Math.abs(x),Math.abs(z))>half||Math.abs(y-s.heightAt(X,Z))>.13||
+             avoid.some(p=>(p.x-x)**2+(p.z-z)**2<169))continue;
+          const kind=s.classAt(x,z);
+          if(kind!==C.PLAZA && (kind!==C.LOT||density(x,z)<.68))continue;
+          let clear=true;
+          outer:for(let m=-4;m<=4;m+=.5)for(let n=-3;n<=2.5;n+=.5){
+            const px=x+dx*m-side*dz*n,pz=z+dz*m+side*dx*n;
+            if(s.classAt(px,pz)!==kind||s.railAt(px,pz)||s.deck.at(px,pz)||s.wet.at(px,pz)||
+               s.underViaduct?.(px,pz)||s.rideAt?.(px,pz)||s.parkAt?.(px,pz)||s.cycleAt?.(px,pz)||s.approachAt?.(px,pz)||
+               s.landmarkWalk?.(px,pz)||s.solids.hit(px,pz,null,.48)||Math.abs(s.heightAt(px,pz)-y)>.095||
+               scene.clear?.some(p=>(p.x-px)**2+(p.z-pz)**2<(p.r+1)**2)){clear=false;break outer}
+          }
+          if(!clear)continue;
+          const bed={x,z,y,dx,dz,side,rank,rot:Math.atan2(-dz,dx),low:rank%4===0};
+          // Landscaped border only where there is ample unused ground.
+          if(kind===C.LOT){
+            let green=true;
+            strip:for(let m=-6;m<=6;m++)for(let n=2;n<=6;n++){
+              const px=x+dx*m-side*dz*n,pz=z+dz*m+side*dx*n;
+              if(s.classAt(px,pz)!==C.LOT||s.railAt(px,pz)||s.deck.at(px,pz)||s.wet.at(px,pz)||
+                 s.underViaduct?.(px,pz)||s.parkAt?.(px,pz)||s.cycleAt?.(px,pz)||s.rideAt?.(px,pz)||
+                 s.approachAt?.(px,pz)||s.landmarkWalk?.(px,pz)||s.solids.hit(px,pz,null,.7)||
+                 Math.abs(s.heightAt(px,pz)-y)>.28||scene.clear?.some(p=>(p.x-px)**2+(p.z-pz)**2<(p.r+1)**2)){
+                green=false;break strip;
+              }
+            }
+            bed.green=green;
+          }
+          out.push(bed);avoid.push(bed);break;
+        }
+      }
+    }
+  }
+  return out;
 }

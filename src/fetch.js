@@ -1,9 +1,13 @@
+import { countryCode } from './local-details.js';
+import { readRide, distinctRides } from './park-context.js';
+import { eastScale, NORTH_METRES_PER_DEGREE } from './coordinates.js';
 import {fringeCollector} from './style/fringe.js';
 import { shopName } from './shop-signs.js';
 import { readBuilding } from './mapped-buildings.js';
 // Fetches the map and elevations and packs them as "raw data".
 // Map: OpenFreeMap (vector tiles in the OpenMapTiles schema)   Elevation: GSI Japan / Open-Meteo
 // Shapes are only cut out here; no decisions about the look are made (those are in spec.js).
+import {reliefSurvey} from './terrain-profile.js';
 import { decodeTile, gunzipIfNeeded } from './mvt.js';
 import { clipPolygonRect, clipLineRect, mergePieces, polygonArea, ringArea, round2 } from './geo.js';
 import { t, getLanguage } from './i18n.js';
@@ -13,12 +17,13 @@ const LAYERS = ['building', 'transportation', 'water', 'waterway', 'landuse', 'l
 export const OSM_CREDIT = { text: 'OpenFreeMap © OpenMapTiles · © OpenStreetMap contributors', link: 'https://www.openstreetmap.org/copyright' };
 
 export async function geocode(query) {
-  const url = 'https://nominatim.openstreetmap.org/search?' + new URLSearchParams({ q: query, format: 'jsonv2', limit: '5', 'accept-language': getLanguage() === 'ja' ? 'ja,en' : 'en,ja' });
+  const url = 'https://nominatim.openstreetmap.org/search?' + new URLSearchParams({ q: query, format: 'jsonv2', addressdetails: '1', limit: '5', 'accept-language': getLanguage() === 'ja' ? 'ja,en' : 'en,ja' });
   const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
   if (!response.ok) throw new Error('HTTP ' + response.status);
   const list = await response.json();
   if (!Array.isArray(list)) throw new Error('Invalid search response');
-  return list.filter(item => item?.display_name && item.lat != null && item.lon != null && Math.abs(Number(item.lat)) <= 90 && Math.abs(Number(item.lon)) <= 180).map(item => ({ name: item.display_name, lat: Number(item.lat), lon: Number(item.lon) }));
+  return list.filter(item => item?.display_name && item.lat != null && item.lon != null && Math.abs(Number(item.lat)) <= 90 && Math.abs(Number(item.lon)) <= 180).map(item => ({ name: item.display_name, lat: Number(item.lat), lon: Number(item.lon),
+    ...(countryCode(item.address?.country_code) ? {countryCode:countryCode(item.address.country_code)} : {}) }));
 }
 
 const roundRing = ring => ring.map(([x, z]) => [round2(x), round2(z)]);
@@ -33,7 +38,12 @@ export async function fetchMap(lat, lon, size, { log = () => {} } = {}) {
   const tileM = 40075016.686 * Math.cos(lat * Math.PI / 180) / count;
   const half = size / 2, margin = half / tileM;
   const raw = { buildings: [], roads: [], rails: [], water: [], waterways: [], areas: [], pois: [], trees: [] };
-  const fringe=fringeCollector(half);
+  // TileJSON schema version is not necessarily the date of the map.
+  // Retain the tile-set identifier but never keep URL parameters or tokens.
+  const revision=String(template).match(/\/planet\/([\d_-]+)\//)?.[1]||null;
+  raw.mapInfo={provider:'OpenFreeMap',schema:'OpenMapTiles',revision,zoom,
+    fetched:new Date().toISOString(),schemaVersion:meta.version==null?null:String(meta.version)};
+  const fringe=fringeCollector(half,520,12500);
   const buildingPieces = new Map();
   let anonymous = 0;
 
@@ -67,7 +77,7 @@ export async function fetchMap(lat, lon, size, { log = () => {} } = {}) {
           } else if (feature.type === 2) {
             for (const line of feature.geom){
               const pointsRaw=line.map(local);
-              if(outside&&name==='transportation'&&!p.brunnel&&Number(p.layer||0)===0&&p.access!=='private'&&p.access!=='no'){
+              if(outside&&name==='transportation'&&!['rail','transit'].includes(cls)&&!p.brunnel&&Number(p.layer||0)===0&&p.access!=='private'&&p.access!=='no'){
                 const x=(tx-cx)*tileM,z=(ty-cy)*tileM,r=fringe.extent;
                 for(const part of clipLineRect(pointsRaw,Math.max(-r,x),Math.max(-r,z),Math.min(r,x+tileM),Math.min(r,z+tileM)))
                   fringe.road(roundRing(part),cls);
@@ -76,7 +86,11 @@ export async function fetchMap(lat, lon, size, { log = () => {} } = {}) {
               const points = roundRing(part);
               if (name === 'waterway') raw.waterways.push({ points, class: cls, brunnel: p.brunnel || '' });
               else if (name === 'transportation') {
-                const item = { points, class: cls, subclass: p.subclass || '', brunnel: p.brunnel || '', layer: p.layer || 0, oneway: p.oneway || 0, service: p.service || '', surface: p.surface || '' };
+                const item = { points, class: cls,
+                  ...(Number(p.width)>=1.6 && Number(p.width)<=40?{width:Number(p.width)}:{}),
+                  ...(Number.isInteger(Number(p.lanes)) && Number(p.lanes)>0 && Number(p.lanes)<=10?{lanes:Number(p.lanes)}:{}),
+                  subclass: p.subclass || '', brunnel: p.brunnel || '', layer: p.layer || 0, oneway: p.oneway || 0, service: p.service || '', surface: p.surface || '',
+                  ...(p.location?{location:p.location}:{}), ...(p.tunnel!=null?{tunnel:p.tunnel}:{}), ...(p.covered!=null?{covered:p.covered}:{}) };
                 (['rail', 'transit'].includes(cls) ? raw.rails : raw.roads).push(item);
               }
               }
@@ -84,6 +98,8 @@ export async function fetchMap(lat, lon, size, { log = () => {} } = {}) {
           } else if (feature.type === 3) {
             for (const polygon of feature.geom) {
               const rings=polygon.map(ring=>ring.map(local));
+              if(outside&&['landcover','landuse','water','park'].includes(name)&&p.brunnel!=='tunnel')
+                fringe.land((tx-cx)*tileM,(ty-cy)*tileM,tileM,rings,name,cls);
               const clipped = clipPolygonRect(rings, x0, z0, x1, z1);
               if(!clipped&&outside&&name==='building'&&!p.hide_3d&&!p.render_min_height)
                 outside(rings,p.render_height);
@@ -113,7 +129,7 @@ export async function fetchMap(lat, lon, size, { log = () => {} } = {}) {
       const fixed = rings.map((ring, i) => { const r = roundRing(ring); if ((ringArea(r) > 0) !== (i === 0)) r.reverse(); return r; });
       // OpenMapTiles puts 5 m on buildings of unknown height. That value is treated as "unknown".
       const known = typeof height === 'number' && height > 0 && height <= 600 && height !== 5;
-      raw.buildings.push({ rings: fixed, height: known ? height : null, minHeight });
+      raw.buildings.push({ rings: fixed, height: known ? height : null, minHeight, ...(known?{heightSource:'tile'}:{}) });
     }
   }
   const edge=fringe.finish();
@@ -148,7 +164,7 @@ function gridCoordinates(lat, lon, size, count) {
   const out = [];
   for (let row = 0; row < count; row++) for (let col = 0; col < count; col++) {
     const x = (col / (count - 1) - 0.5) * size, z = (row / (count - 1) - 0.5) * size;
-    out.push([lat - z / 111132, lon + x / (111320 * Math.cos(lat * Math.PI / 180))]);
+    out.push([lat - z / NORTH_METRES_PER_DEGREE, lon + x / (eastScale(lat))]);
   }
   return out;
 }
@@ -196,11 +212,8 @@ export async function fetchTerrain(lat, lon, size, { allowGlobal = false, log = 
   return null;
 }
 
-// The skyline of the land around the town: how high the mountains stand above the horizon in each direction, read from the Geospatial Information
-// Authority of Japan's elevation tiles at a coarse zoom (nine tiles, about 180 km across). It is stored as the tangent of the angle of elevation
-// every 2 degrees, clockwise from north, so that the town can show the real mountains round it and not invented ones. Japan only; null elsewhere
-// or where the page cannot decode pictures (the tiles are PNG).
-const HORIZON_ZOOM = 9;
+// Three DEM scales supply nearby ground and the far ridges. Preserve the
+// 180-direction tan array so older maps and third-party viewers still work.
 async function demPng(zoom, x, y) {
   const key = `dem_png/${zoom}/${x}/${y}`;
   if (!demCache.has(key)) demCache.set(key, (async () => {
@@ -208,28 +221,34 @@ async function demPng(zoom, x, y) {
     if (response.status === 404) return null;
     if (!response.ok) throw new Error('HTTP ' + response.status);
     const bitmap = await createImageBitmap(await response.blob()), c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(256, 256) : Object.assign(document.createElement('canvas'), { width: 256, height: 256 });
-    const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(bitmap, 0, 0);
+    const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(bitmap, 0, 0); bitmap.close?.();
     const px = ctx.getImageData(0, 0, 256, 256).data, out = new Float32Array(65536);
-    for (let i = 0; i < 65536; i++) { const v = px[i * 4] * 65536 + px[i * 4 + 1] * 256 + px[i * 4 + 2]; out[i] = v === 8388608 || px[i * 4 + 3] === 0 ? 0 : (v < 8388608 ? v : v - 16777216) * 0.01; }   // (no data is sea: level 0)
+    for (let i = 0; i < 65536; i++) { const v = px[i * 4] * 65536 + px[i * 4 + 1] * 256 + px[i * 4 + 2]; out[i] = v === 8388608 || px[i * 4 + 3] === 0 ? NaN : (v < 8388608 ? v : v - 16777216) * 0.01; }   // (no data is unknown)
     return out;
   })().catch(() => { demCache.delete(key); return null; }));
-  return demCache.get(key);
+  const current=demCache.get(key);
+  if(demCache.size>64){
+    for(const k of demCache.keys())if(k.startsWith('dem_png/')&&k!==key){demCache.delete(k);break;}
+  }
+  return current;
 }
 export async function fetchHorizon(lat, lon, baseHeight = 0, { log } = {}) {
   if (typeof createImageBitmap === 'undefined' || lat < 20 || lat > 46 || lon < 122 || lon > 154) return null;
-  const span = 256 * 2 ** HORIZON_ZOOM, toX = lo => (lo + 180) / 360 * span, toY = la => (1 - Math.asinh(Math.tan(la * Math.PI / 180)) / Math.PI) / 2 * span;
-  const cx = toX(lon), cy = toY(lat), tx = Math.floor(cx / 256), ty = Math.floor(cy / 256), tiles = new Map();
-  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { tiles.set(`${tx + i},${ty + j}`, await demPng(HORIZON_ZOOM, tx + i, ty + j)); await new Promise(r => setTimeout(r, 350)); }
-  if (![...tiles.values()].some(Boolean)) return null;
-  const metres = 40075016.7 * Math.cos(lat * Math.PI / 180) / span;                       // metres to a pixel
-  const at = (x, y) => { const t = tiles.get(`${Math.floor(x / 256)},${Math.floor(y / 256)}`); return t ? t[(Math.floor(y) & 255) * 256 + (Math.floor(x) & 255)] : null; };
-  const tan = [];
-  for (let a = 0; a < 360; a += 2) { const sx = Math.sin(a * Math.PI / 180), sy = -Math.cos(a * Math.PI / 180); let best = 0;
-    for (let d = 1500; d < 90000; d += Math.max(120, d * 0.012)) { const h = at(cx + sx * d / metres, cy + sy * d / metres); if (h == null) break;
-      const t = (h - baseHeight - d * d / (2 * 6371000 * 1.17)) / d; if (t > best) best = t; }                                               // (the earth curves away, and the air bends the view a little back)
-    tan.push(Math.round(best * 10000) / 10000); }
-  log?.('skyline: ' + Math.round(Math.atan(Math.max(...tan)) * 180 / Math.PI * 10) / 10 + '° at its highest');
-  return { step: 2, tan, source: 'GSI Japan elevation tiles (DEM), processed / 国土地理院 標高タイルを加工', link: 'https://maps.gsi.go.jp/development/ichiran.html' };
+  const survey=reliefSurvey(lat,lon),until=Date.now()+4800;
+  for(let i=0;i<survey.order.length;i++){
+    const tile=survey.order[i],left=until-Date.now();
+    if(left<60)break;
+    let timer;
+    const request=demPng(tile.z,tile.x,tile.y);
+    const value=await Promise.race([request,new Promise(resolve=>{timer=setTimeout(resolve,left);})]);
+    clearTimeout(timer);
+    if(value===undefined)break;
+    survey.add(tile,value);
+    if(i+1<survey.order.length&&Date.now()+320<until)await new Promise(resolve=>setTimeout(resolve,320));
+  }
+  const h=survey.result(baseHeight);
+  if(h)log?.('skyline: '+Math.round(Math.atan(Math.max(...h.tan))*180/Math.PI*10)/10+'° at its highest');
+  return h;
 }
 
 // Fetches all the raw data for a given place.
@@ -239,9 +258,53 @@ export async function fetchHorizon(lat, lon, baseHeight = 0, { log } = {}) {
 // If the server refuses, is busy or cannot be reached, the town is built all the same and the rules fill the gaps: this never stops anything.
 export const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 export function parseOsmTags(data, lat, lon) {
-  const kx = 111320 * Math.cos(lat * Math.PI / 180), X = lo => Math.round((lo - lon) * kx * 100) / 100, Z = la => Math.round((lat - la) * 111132 * 100) / 100, num = v => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
-  const sites=[], ways = [], nodes = [], towers = [], powerLines = [], businesses = [], buildingDetails = [];   // towers: what the map marks as a tower, a mast, a chimney or a pylon; powerLines: the lines the pylons carry
+  const kx = eastScale(lat), X = lo => Math.round((lo - lon) * kx * 100) / 100, Z = la => Math.round((lat - la) * NORTH_METRES_PER_DEGREE * 100) / 100, num = v => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
+  const torii=[], tidalPaths=[], seenGates=new Set();
+  const equipment=[], rides=[], parkAreas=[], parkTracks=[], sites=[], ways = [], nodes = [], towers = [], powerLines = [], businesses = [], buildingDetails = [];   // towers: what the map marks as a tower, a mast, a chimney or a pylon; powerLines: the lines the pylons carry
   for (const e of data.elements || []) { const t = e.tags || {};
+    if(e.type==='node' && Number.isFinite(e.lat) && Number.isFinite(e.lon)){
+      const record=kind=>equipment.push({id:e.id,kind,x:X(e.lon),z:Z(e.lat),layer:num(t.layer)||0});
+      if(t.power==='pole')record('power');
+      if(t.highway==='street_lamp')record('lamp');
+      if(t.railway==='catenary_mast'||t.power==='catenary_mast')record('catenary');
+      if(t.aerialway==='pylon')record('ropeway');
+      if(t.highway==='traffic_signals')record('signal');
+      if(t.traffic_sign||t.highway==='stop'||t.highway==='give_way')record('sign');
+    }
+    if(e.type==='way' && t.tidal==='yes' && ['path','footway','pedestrian','steps'].includes(t.highway) &&
+       (!t.bridge||t.bridge==='no') && !t.tunnel && !(Number(t.layer)>0) && Number.isSafeInteger(e.id) &&
+       e.geometry?.length>=2 && e.geometry.length<1500 && e.geometry.every(p=>Number.isFinite(p?.lat)&&Number.isFinite(p?.lon))){
+      tidalPaths.push({id:e.id,points:e.geometry.map(p=>[X(p.lon),Z(p.lat)])});
+    }
+    if(e.type==='way' && t.man_made==='ceremonial_gate' && t.ceremonial_gate==='torii' &&
+       e.geometry?.length>=2 && !seenGates.has(e.id) && Number.isSafeInteger(e.id) &&
+       e.geometry.every(p=>Number.isFinite(p?.lat)&&Number.isFinite(p?.lon))) {
+      // The crossing node in the middle belongs to the path, not a third pier.
+      const a=e.geometry[0],b=e.geometry[e.geometry.length-1];
+      const endpoints=[[X(a.lon),Z(a.lat)],[X(b.lon),Z(b.lat)]];
+      const span=Math.hypot(endpoints[0][0]-endpoints[1][0],endpoints[0][1]-endpoints[1][1]);
+      if(span>=1.45&&span<=38){
+        const h=/^\d+(\.\d+)?\s*m?$/i.test(String(t.height||'').trim())?num(t.height):null;
+        torii.push({id:e.id,endpoints,...(h>=2.1&&h<=40?{height:h}:{}),
+          ...(/^(vermilion|red)$/i.test(String(t.colour||''))?{colour:t.colour.toLowerCase()}:{}),
+          ...(/^(stone|granite|wood|concrete|steel|bronze)$/.test(t.material)?{material:t.material}:{})});
+        seenGates.add(e.id);
+      }
+    }
+    if(t.attraction){
+      const ride=readRide(e,X,Z);
+      if(ride)rides.push(ride);
+    }
+    if (e.type==='way' && e.geometry?.length>=2 &&
+        (t.tourism==='theme_park' || t.leisure==='water_park' || t.roller_coaster==='track') &&
+        e.geometry.every(q=>Number.isFinite(q?.lat)&&Number.isFinite(q?.lon))) {
+      const points=e.geometry.map(q=>[X(q.lon),Z(q.lat)]);
+      if (t.roller_coaster==='track') {
+        if ((!t.tunnel || t.tunnel==='no') && t.location!=='underground' && !(Number(t.layer)<0))
+          parkTracks.push({id:e.id,points,layer:num(t.layer)||0});
+      } else if(points.length>=4 && points[0][0]===points.at(-1)[0] && points[0][1]===points.at(-1)[1])
+        parkAreas.push({id:e.id,points});
+    }
     if(e.type==='way'&&e.geometry?.length>=2&&(t.barrier==='hedge'||t.amenity==='parking')&&
       !Number(t.layer||0)&&(!t.level||t.level==='0')&&t.location!=='underground'&&t.tunnel!=='yes'){
       const points=e.geometry.filter(q=>Number.isFinite(q?.lon)&&Number.isFinite(q?.lat)).map(q=>[X(q.lon),Z(q.lat)]);
@@ -267,6 +330,7 @@ export function parseOsmTags(data, lat, lon) {
     else if (e.type === 'way' && t.power === 'line' && e.geometry?.length >= 2) powerLines.push({ id: e.id, points: e.geometry.map(g => [X(g.lon), Z(g.lat)]), voltage: num(t.voltage), cables: num(t.cables) });
     else if (e.type === 'way' && t.highway && e.geometry?.length >= 2) { const speed = t.maxspeed ? (/mph/.test(t.maxspeed) ? num(t.maxspeed) * 1.609 : num(t.maxspeed)) : null;
       ways.push({ id: e.id, points: e.geometry.map(g => [X(g.lon), Z(g.lat)]), highway: t.highway,
+        ...(/^\d+(?:\.\d+)?\s*m?$/i.test(String(t.width).trim())&&num(t.width)>=1.6&&num(t.width)<=40?{width:num(t.width)}:{}),
         ...(t.footway==='crossing'||t.path==='crossing'?{crosswalk:
           t.tunnel==='yes'||['no','unmarked'].includes(t.crossing)||t['crossing:markings']==='no'?'skip':'marked'}:{}),
         ...((t.highway==='busway'||(['no','private'].includes(t.access||t.vehicle||t.motor_vehicle)&&
@@ -277,11 +341,11 @@ export function parseOsmTags(data, lat, lon) {
         ...(kind==='bus_stop'&&/^[A-Za-z0-9-]{1,5}$/.test(t.local_ref||'')?{platform:t.local_ref}:{}),
         ...(kind==='crossing'&&(['no','unmarked'].includes(t.crossing)||t['crossing:markings']==='no')?{unmarked:true}:{}),
         ...(kind==='bus_stop'&&t.shelter?{shelter:t.shelter==='yes'}:{}), signals: kind === 'crossing' ? t.crossing === 'traffic_signals' || t['crossing:signals'] === 'yes' : undefined }); } }
-  return { ways, nodes, towers, powerLines, businesses, buildingDetails, sites };
+  return { ...(equipment.length?{equipment}:{}), ways, nodes, towers, powerLines, businesses, buildingDetails, sites, ...(tidalPaths.length?{tidalPaths}:{}), ...(torii.length?{torii}:{}), parkAreas, parkTracks, rides:distinctRides(rides) };
 }
 export async function fetchOsmTags(lat, lon, size, { log = () => {}, servers = OVERPASS, limit = 90000 } = {}) {
-  const half = size / 2 + 20, dLat = half / 111132, dLon = half / (111320 * Math.cos(lat * Math.PI / 180)), box = `${(lat - dLat).toFixed(6)},${(lon - dLon).toFixed(6)},${(lat + dLat).toFixed(6)},${(lon + dLon).toFixed(6)}`;
-  const query = `[out:json][timeout:60];(way["highway"](${box});way["amenity"="parking"](${box});way["barrier"="hedge"](${box});node["entrance"](${box});node["highway"~"^(traffic_signals|crossing|stop|bus_stop|elevator)$"](${box});node["railway"~"^(subway_entrance|train_station_entrance|station)$"](${box});node["amenity"="bus_station"](${box});node["public_transport"="platform"]["bus"="yes"](${box});node["amenity"="parking_entrance"](${box});node["man_made"~"^(tower|mast|communications_tower|chimney)$"](${box});way["man_made"~"^(tower|mast|communications_tower|chimney)$"](${box});node["power"="tower"](${box});way["power"="line"](${box}););out geom;(node["shop"](${box});way["shop"](${box});node["amenity"~"^(cafe|bar|restaurant|fast_food|pub|pharmacy|clinic|dentist|bank|post_office)$"](${box});way["amenity"~"^(cafe|bar|restaurant|fast_food|pub|pharmacy|clinic|dentist|bank|post_office)$"](${box});node["office"="estate_agent"](${box});way["office"="estate_agent"](${box}););out body center;way["building"]["building"!="no"](${box});out geom;`;
+  const half = size / 2 + 20, dLat = half / NORTH_METRES_PER_DEGREE, dLon = half / (eastScale(lat)), box = `${(lat - dLat).toFixed(6)},${(lon - dLon).toFixed(6)},${(lat + dLat).toFixed(6)},${(lon + dLon).toFixed(6)}`;
+  const query = `[out:json][timeout:60];(way["highway"]["tidal"="yes"](${box});way["man_made"="ceremonial_gate"]["ceremonial_gate"="torii"](${box});way["tourism"="theme_park"](${box});way["leisure"="water_park"](${box});way["roller_coaster"="track"](${box});node["attraction"](${box});way["attraction"](${box});way["highway"](${box});way["amenity"="parking"](${box});way["barrier"="hedge"](${box});node["entrance"](${box});node["power"~"^(pole|catenary_mast)$"](${box});node["railway"="catenary_mast"](${box});node["aerialway"="pylon"](${box});node["traffic_sign"](${box});node["highway"~"^(traffic_signals|crossing|stop|bus_stop|elevator|street_lamp|give_way)$"](${box});node["railway"~"^(subway_entrance|train_station_entrance|station)$"](${box});node["amenity"="bus_station"](${box});node["public_transport"="platform"]["bus"="yes"](${box});node["amenity"="parking_entrance"](${box});node["man_made"~"^(tower|mast|communications_tower|chimney)$"](${box});way["man_made"~"^(tower|mast|communications_tower|chimney)$"](${box});node["power"="tower"](${box});way["power"="line"](${box}););out geom;(node["shop"](${box});way["shop"](${box});node["amenity"~"^(cafe|bar|restaurant|fast_food|pub|pharmacy|clinic|dentist|bank|post_office)$"](${box});way["amenity"~"^(cafe|bar|restaurant|fast_food|pub|pharmacy|clinic|dentist|bank|post_office)$"](${box});node["office"="estate_agent"](${box});way["office"="estate_agent"](${box}););out body center;way["building"]["building"!="no"](${box});out geom;`;
   // The limit of 90 s is on the server, not on this page. While a town is being built the page does nothing else for a minute or two, and a timer
   // that came due meanwhile would fire before the answer that was already waiting is handed over, and throw that answer away (this is how a 500 m
   // town, which is built at once, lost its attributes while a 1 km town kept them). So when the time is up the answer gets a few seconds more of

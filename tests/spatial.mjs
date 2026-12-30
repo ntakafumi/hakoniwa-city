@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { localFrame } from '../src/coordinates.js';
+import { querySurface } from '../src/spatial.js';
+import { placeOf } from '../src/landmarks.js';
+import { buildScene } from '../src/spec.js';
+import { buildSurface } from '../src/surface.js';
+import { exportSim } from '../src/sim-export.js';
+
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, [a,b].join(' vs '));
+for (const center of [[35.3067,139.5006],[-33.86,151.21],[0,179.999]]) {
+  const frame = localFrame(center);
+  const ll = frame.toLatLon(220,-100);
+  const [x,z] = placeOf({center}, ...ll);
+  near(x,220); near(z,-100);
+}
+assert.equal(localFrame(null),null);
+assert.equal(localFrame([90,0]),null);
+assert.equal(localFrame([0,0]).toLocal(NaN,0),null);
+const f = localFrame({lat:0,lng:0});
+const [east,south] = f.toLocal(-0.001,0.001);
+near(east,111.32);near(south,111.132);
+assert.ok(localFrame([0,179.999]).bounds(500).east < 0);
+const read = path => JSON.parse(readFileSync(new URL('../'+path, import.meta.url)));
+const preset=read('presets/japan-city.json');
+const scene=buildScene(read('examples/demo-town/raw.json'),preset);
+const surface=buildSurface(scene,preset), world={scene,surface,preset};
+assert.equal(querySurface(world,0,0),null);
+scene.center=[35,139];
+const result=querySurface(world,35,139);
+near(result.groundY,surface.heightAt(0,0));
+assert.equal(result.source,'generated-surface');
+assert.notEqual(result.kind,'unknown');
+assert.equal(querySurface(world,36,139),null);
+const tracked=scene.buildings[0],old=scene.buildings[1];
+Object.assign(tracked,{known:true,heightSource:'plateau',plateauId:'sample-A'});
+Object.assign(old,{known:true,heightSource:'points',evidence:{points:{ground:20,roof:110}}});
+const {meta,buildings}=exportSim(world).json;
+assert.equal(buildings[0].id,'B0');
+assert.equal(buildings[0].featureKey,'plateau:sample-A');
+assert.equal(buildings[0].src.height,'plateau');
+assert.equal(buildings[0].evidence.height.method,'measuredHeight');
+assert.equal(buildings[1].src.height,'points');
+assert.equal(buildings[1].evidence.height.status,'estimated');
+assert.equal(buildings[1].evidence.height.samples.ground,20);
+near((meta.bbox.north-meta.bbox.south)*111132,scene.size);
+console.log('Spatial transforms, generated terrain and simulation bounds passed');

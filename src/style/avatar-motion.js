@@ -11,3 +11,22 @@ export function namedMotion(clips,state){
   const match=pattern=>clips.find((_,i)=>pattern.test(names[i]) && !/\b(?:backwards?|strafe|turn|death|crouch)\b/i.test(names[i]));
   return match(aliases[state]) || (state==='walk'?match(/\bjogg?(?:ing)?\b/i):undefined);
 }
+
+// Metres between successive foot strikes of the built-in walker. GLB clips
+// with their own timing are handled by the animation mixer instead.
+export function stepLength(run) {
+  return run ? Math.PI * .07 * 10 : Math.PI * .11 * 4.6;
+}
+
+// Retain the source's actual attribution in both photos and recordings.
+// Never pass an asset-supplied URL to a loader or the DOM.
+export function motionCredits(extras) {
+  const text = value => typeof value === 'string' ? value.trim().replace(/\s+/g,' ') : '';
+  const license = text(extras?.motion_license);
+  if (!license) return [];
+  const author = text(extras.motion_credit) || text(extras.motion_attribution) ||
+    text(extras.credit) || 'Character motion';
+  const url = text(extras.motion_license_url);
+  const adaptation = extras.takanyan === 'HD-03' ? 'Adapted for the Takanyan rig' : '';
+  return [author, [adaptation,license,/^https?:\/\/\S+$/i.test(url) ? url : ''].filter(Boolean).join(' · ')];
+}

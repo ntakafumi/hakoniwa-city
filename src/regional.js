@@ -1,3 +1,5 @@
+import {treeRecords,checkedTrees,speciesArchive} from './city-trees.js';
+import {matchStreetTrees} from './street-tree-evidence.js';
 // Optional data is always indexed against the unmodified map. Never use a
 // coordinate from a previous town or let a missing layer invalidate the map.
 import { centroid, pointInPolygon, polygonArea } from './geo.js';
@@ -85,32 +87,38 @@ export function matchCity(raw,records) {
   // For simplified map outlines compare sampled areas in both directions.
   // Only a unique, reciprocal match can contribute dimensions.
   for(const b of raw.buildings){
-    if(matches.has(b)||b.minHeight>0||b.rings.length!==1)continue;
-    const [x,z]=centroid(b.rings[0]),area=polygonArea(b.rings),scores=[];
+    if(matches.has(b)||b.minHeight>0||!b.rings?.length)continue;
+    // Courtyard holes are not necessarily encoded in LOD0 roof edges.
+    // Compare just the exteriors, keep the holes in both render and collision
+    // data, and never overlay a solid LOD2 roof on an open courtyard.
+    const outside=[b.rings[0]],holes=b.rings.length>1;
+    const [x,z]=centroid(b.rings[0]),area=polygonArea(outside),scores=[];
     if(area<15) continue;
     for(const dx of [-12,0,12])for(const dz of [-12,0,12]){
       for(const item of index.get(key(x+dx,z+dz))||[]){
-        if(Math.hypot(x-item.x,z-item.z)>Math.min(3,.21*Math.sqrt(area))||Math.abs(area-item.area)>.37*Math.min(area,item.area))continue;
+        const distance=Math.hypot(x-item.x,z-item.z);
+        const limit=area>900?Math.min(6,.11*Math.sqrt(area)):Math.min(3,.21*Math.sqrt(area));
+        if(distance>limit||Math.abs(area-item.area)>.37*Math.min(area,item.area))continue;
         const r=item.r,points=b.rings[0].concat(r.ring);
         const xs=points.map(p=>p[0]),zs=points.map(p=>p[1]);
         const minX=Math.min(...xs),minZ=Math.min(...zs),stepX=(Math.max(...xs)-minX)/24,stepZ=(Math.max(...zs)-minZ)/24;
         let both=0,any=0;
         for(let i=0;i<24;i++)for(let j=0;j<24;j++){
           const u=minX+(i+.5)*stepX,v=minZ+(j+.5)*stepZ;
-          const left=pointInPolygon(u,v,b.rings),right=pointInPolygon(u,v,[r.ring]);
+          const left=pointInPolygon(u,v,outside),right=pointInPolygon(u,v,[r.ring]);
           if(left||right)any++;
           if(left&&right)both++;
         }
-        if(any>=80 && both/any>=.48)scores.push({r,ratio:both/any});
+        if(any>=80 && both/any>=.48)scores.push({r,ratio:both/any,strict:holes||distance>3});
       }
     }
     if(scores.length!==1||occupied.has(scores[0].r))continue;
-    const {r,ratio}=scores[0];
+    const {r,ratio,strict}=scores[0];
     if(bids.has(r))bids.set(r,null);
-    else bids.set(r,{b,ratio});
+    else bids.set(r,{b,ratio,strict});
   }
-  for(const [r,bid] of bids)if(bid&&bid.ratio>=.69){
-    matches.set(bid.b,{...r,roofPlanes:bid.ratio>=.84?r.roofPlanes:undefined,overlap:Math.round(bid.ratio*100)/100});
+  for(const [r,bid] of bids)if(bid&&bid.ratio>=(bid.strict?.82:.69)){
+    matches.set(bid.b,{...r,roofPlanes:!bid.strict&&bid.ratio>=.84?r.roofPlanes:undefined,overlap:Math.round(bid.ratio*100)/100});
   }
   return raw.buildings.flatMap((b,i)=>{
     const r=matches.get(b);
@@ -124,47 +132,156 @@ async function checked(url,signal) {
 }
 async function cityLayer(raw,signal) {
   const codes=cityMeshes(raw);
+  // Centre first, then the tiles covering the most local building centres.
+  // A sliver on a ward boundary must not displace a whole neighbourhood.
+  const density=new Map(codes.map(k=>[k,0])),[lat,lon]=raw.center;
+  for(const b of raw.buildings){
+    const [x,z]=centroid(b.rings[0]);
+    const k=meshCode(lat-z/111132,lon+x/metres(lat));
+    if(density.has(k))density.set(k,density.get(k)+1);
+  }
+  const primary=codes[0];
+  codes.sort((a,b)=>a===b?0:a===primary?-1:b===primary?1:density.get(b)-density.get(a));
   const result=await (await checked('https://api.plateauview.mlit.go.jp/datacatalog/citygml/m:'+codes.join(','),signal)).json();
-  const files=result.cities.flatMap(c=>(c.files?.bldg||[]).map(f=>({...f,name:c.cityName,year:c.year})))
-    .filter(f=>codes.includes(String(f.code)) && f.fileSize<=120000000 && /^https:\/\/assets\.cms\.plateau\.reearth\.io\/assets\/.*\.gml$/.test(f.url));
-  const records=[],sources=[],seen=new Set();
-  let budget=360000000;
-  files.sort((a,b)=>codes.indexOf(String(a.code))-codes.indexOf(String(b.code))||b.year-a.year||b.features-a.features);
+  const files=[];
+  for(const c of result.cities||[]){
+    const dictionary=c.metadataZipUrls?.find(u=>/^https:\/\/assets\.cms\.plateau\.reearth\.io\/assets\/[\w./-]+_codelists\.zip$/.test(u));
+    for(const layer of ['bldg','veg'])for(const f of c.files?.[layer]||[]){
+      if(!codes.includes(String(f.code))||!Number.isSafeInteger(f.fileSize)||f.fileSize<1||
+        f.fileSize>(layer==='bldg'?CITY_FILE_BYTES:30000000)||
+        !/^https:\/\/assets\.cms\.plateau\.reearth\.io\/assets\/[\w./-]+\.gml$/.test(f.url))continue;
+      files.push({...f,layer,dictionary,name:c.cityName,year:c.year,ward:c.cityCode||c.cityName});
+    }
+  }
+  const records=[],trees=[],sources=[],seen=new Set(),dictionaries=new Map();
+  let budget=360000000,plantBudget=42000000;
+  files.sort((a,b)=>codes.indexOf(String(a.code))-codes.indexOf(String(b.code))||
+    (a.layer===b.layer?0:a.layer==='bldg'?-1:1)||b.year-a.year||b.features-a.features);
   for(const f of files){
-    if(signal.aborted) break;
-    const key=f.name+'/'+f.code;
-    if(seen.has(key)||f.fileSize>budget)continue;
+    if(signal.aborted)break;
+    const planting=f.layer==='veg',key=f.ward+'/'+f.code+'/'+f.layer;
+    if(seen.has(key)||seen.has(f.url)||f.fileSize>budget||(planting&&f.fileSize>plantBudget))continue;
     budget-=f.fileSize;
+    if(planting)plantBudget-=f.fileSize;
     try{
       const part=await cityFile(f,raw,signal);
       if(!part?.length)continue;
-      seen.add(key);
-      const source=f.name+' '+f.year+' '+f.code;
+      seen.add(key);seen.add(f.url);
+      const source=f.name+' '+f.year+' '+f.code+(planting?' veg':'');
       sources.push({source,url:f.url});
-      for(const r of part) records.push({...r,source});
+      if(!planting){
+        for(const r of part)records.push({...r,source});
+        continue;
+      }
+      // A failed dictionary request must not discard valid positions.
+      if(f.dictionary&&!dictionaries.has(f.dictionary)&&budget>=2000000&&plantBudget>=2000000&&part.some(p=>p.code)){
+        budget-=2000000;plantBudget-=2000000;
+        dictionaries.set(f.dictionary,new Map());
+        try{
+          const dict=await fetchSpecies(f.dictionary,signal);
+          if(dict?.size){
+            dictionaries.set(f.dictionary,dict);
+            sources.push({source:f.name+' '+f.year+' codelists',url:f.dictionary});
+          }
+        }catch{ /* keep codes as codes */ }
+      }
+      const dict=dictionaries.get(f.dictionary);
+      for(const r of part){
+        const name=r.code&&dict?.get(r.code);
+        trees.push({...r,...(name?{species:name}:{}),source});
+      }
     }catch{ /* keep the neighbouring files */ }
   }
-  const rows=matchCity(raw,records);
-  if(rows.length) return {rows,sources,credit:{text:'PLATEAU '+sources.map(s=>s.source).join(', ')+' (加工 / adapted, CC BY 4.0)',link:'https://docs.plateauview.mlit.go.jp/datasets/citygml/'}};
+  const rows=matchCity(raw,records),vegetation=checkedTrees(trees,raw.size);
+  const labels=[...new Set(sources.map(s=>s.source.replace(/ veg$/,'')).filter(q=>!q.endsWith(' codelists')))];
+  if(rows.length||vegetation.length)return {rows,...(vegetation.length?{vegetation}:{}),sources,fetched:new Date().toISOString(),
+    credit:{text:'PLATEAU '+labels.join(', ')+(vegetation.length?' / 植生を含む':'')+' (加工 / adapted, CC BY 4.0)',link:'https://docs.plateauview.mlit.go.jp/datasets/citygml/'}};
+}
+async function fetchSpecies(url,signal){
+  const response=await checked(url,signal);
+  const reader=response.body.getReader(),limit=2000000,out=new Uint8Array(limit);
+  let offset=0;
+  try{
+    while(!signal.aborted){
+      const {done,value}=await reader.read();
+      if(done)return speciesArchive(out.subarray(0,offset));
+      if(offset+value.byteLength>limit)break;
+      out.set(value,offset);offset+=value.byteLength;
+    }
+    await reader.cancel();
+  }finally{reader.releaseLock();}
+}
+// The catalogue sizes and download budget are in bytes, not UTF-16 code
+// units. A dense 1 km tile may exceed 120 MB. Keep at most one unfinished
+// building. Discard enormous records and appearance tables before decoding
+// any coordinate arrays. The 360 MB total opt-in transfer cap is unchanged.
+const CITY_FILE_BYTES=180000000;
+const MAX_OBJECT_CHARS=9*1024*1024;
+export async function readCityStream(body,raw,signal,maxBytes=CITY_FILE_BYTES,layer='bldg') {
+  const reader=body.getReader(),decoder=new TextDecoder(),rows=[];
+  const planting=layer==='veg',parse=planting?treeRecords:cityRecords;
+  const tag=planting?'veg:SolitaryVegetationObject':'bldg:Building';
+  const open='<'+tag,close='</'+tag+'>';
+  let pending='',length=0,done=false,search=0,inside=false;
+  let turn=performance.now();
+  function ingest(chunk){
+    pending+=chunk;
+    while(true){
+      if(!inside){
+        const start=pending.indexOf(open,search);
+        if(start<0){
+          pending=pending.slice(1-open.length);search=0;return;
+        }
+        if(start+open.length===pending.length){
+          pending=pending.slice(start);search=0;return;
+        }
+        if(!/\s/.test(pending[start+open.length])){search=start+open.length;continue;}
+        pending=pending.slice(start);inside=true;search=open.length;
+      }
+      const end=pending.indexOf(close,search);
+      if(end<0){
+        if(pending.length>MAX_OBJECT_CHARS){
+          inside=false;pending=pending.slice(1-open.length);search=0;return;
+        }
+        search=Math.max(open.length,pending.length-close.length+1);
+        return;
+      }
+      const next=end+close.length;
+      // A missing end tag should not hide a subsequent, valid feature.
+      const valid=pending.lastIndexOf(open,end);
+      const start=valid>0&&/\s/.test(pending[valid+open.length])?valid:0;
+      if(next-start<=MAX_OBJECT_CHARS){
+        for(const record of parse(pending.slice(start,next),raw))rows.push(record);
+      }
+      pending=pending.slice(next);inside=false;search=0;
+    }
+  }
+  try{
+    while(!done){
+      if(signal?.aborted)return;
+      const r=await reader.read();done=r.done;
+      if(done){ingest(decoder.decode());break;}
+      length+=r.value.byteLength;
+      if(length>maxBytes)return;
+      for(let i=0;i<r.value.length;i+=65536){
+        if(signal?.aborted)return;
+        ingest(decoder.decode(r.value.subarray(i,i+65536),{stream:true}));
+        // Cached fetches can resolve many reads in a single task. Leave
+        // time for input and progress UI even on a very fast connection.
+        if(performance.now()-turn>=13){
+          await new Promise(resolve=>setTimeout(resolve,0));turn=performance.now();
+        }
+      }
+    }
+    if(!signal?.aborted)return rows;
+  }finally{
+    if(!done)try{await reader.cancel();}catch{}
+    reader.releaseLock();
+  }
 }
 async function cityFile(f,raw,signal) {
   const response=await checked(f.url,signal);
-  const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let tail='',length=0;
-  const records=[];
-  while(true) {
-    const {value,done}=await reader.read();
-    if(done) break;
-    length+=value.length;
-    if(length>125000000){await reader.cancel();return;}
-    tail+=value;
-    const end=tail.lastIndexOf('</bldg:Building>');
-    if(end<0) continue;
-    const split=end+'</bldg:Building>'.length;
-    for(const record of cityRecords(tail.slice(0,split),raw)) records.push(record);
-    tail=tail.slice(split);
-  }
-  return records;
+  return readCityStream(response.body,raw,signal,Math.min(CITY_FILE_BYTES,f.fileSize),f.layer);
 }
 
 // One robust colour estimate per roof. No photos are stored in the scene.
@@ -241,10 +358,10 @@ async function orthoLayer(raw,signal) {
     }
     if(green>=7) vegetation.push([u,v]);
   }
-  if(rows.length||vegetation.length) return {rows,vegetation,hints:groundHints(raw.size,sample),credit:{text:'PLATEAU-Ortho 2023 / 国土地理院 (屋根色と植生を推定 / adapted, CC BY 4.0)',link:'https://docs.plateauview.mlit.go.jp/datasets/ortho/'}};
+  if(rows.length||vegetation.length) return {rows,vegetation,fetched:new Date().toISOString(),hints:groundHints(raw.size,sample),credit:{text:'PLATEAU-Ortho 2023 / 国土地理院 (屋根色と植生を推定 / adapted, CC BY 4.0)',link:'https://docs.plateauview.mlit.go.jp/datasets/ortho/'}};
 }
 export async function regionalData(raw,options,loaders={plateau:cityLayer,aerial:orthoLayer}) {
-  if(!inRegion(raw.center)||!raw.buildings?.length) return {};
+  if(!inRegion(raw.center)||!Array.isArray(raw.buildings))return {};
   const result={};
   await Promise.all(Object.entries(loaders).map(async ([key,load])=>{
     if(!options[key]) return;
@@ -263,6 +380,7 @@ export function prepareRegion(raw,options) {
   const restricted=/open[- ]meteo/i;
   const skip=options.commercial && restricted.test([raw.terrain?.source,raw.terrain?.link].join(' '));
   const result={...raw,buildings:raw.buildings.slice(),terrain:skip?null:raw.terrain,
+    dataSources:{},
     credits:(raw.credits||[]).filter(c=>!skip||!restricted.test(c.text))};
   let count=0;
   for(const key of ['plateau','points','aerial']){
@@ -276,20 +394,52 @@ export function prepareRegion(raw,options) {
         if(!/^#[0-9a-f]{6}$/i.test(row.roof)) continue;
         result.buildings[row.i]={...b,roofSample:row.roof};
       } else {
-        if(b.heightSource||!Number.isFinite(row.height)||row.height<2.2||row.height>650) continue;
+        if((b.heightSource && b.heightSource!=='tile')||!Number.isFinite(row.height)||row.height<2.2||row.height>650) continue;
         const levels=Number.isInteger(row.levels)&&row.levels>0&&row.levels<160?row.levels:undefined;
-        result.buildings[row.i]={...b,height:row.height,heightSource:key,cityLevels:levels,cityId:row.id,cityRoof:validatedRoof(row,b,raw.size)};
+        result.buildings[row.i]={...b,height:row.height,heightSource:key,cityLevels:levels,cityId:key==='plateau'?row.id:undefined,
+          evidence:{dataset:row.source??null,overlap:row.overlap??null,points:row.samples??null},cityRoof:validatedRoof(row,b,raw.size)};
       }
       used++;
+    }
+    if(key==='plateau'&&Array.isArray(layer.vegetation)){
+      result.plateauTrees=checkedTrees(layer.vegetation,raw.size);
+      used+=result.plateauTrees.length;
     }
     if(key==='aerial' && Array.isArray(layer.vegetation)){
       result.aerialTrees=layer.vegetation.filter(p=>Array.isArray(p)&&p.length===2&&p.every(n=>Number.isFinite(n)&&Math.abs(n)<raw.size/2)).slice(0,5000);
       used+=result.aerialTrees.length;
     }
     if(key==='aerial' && Array.isArray(layer.hints?.paved) && Array.isArray(layer.hints.green)){
-      result.groundHints=layer.hints;
+      // Neutral pixels are a weak surface clue, especially in winter.
+      // A mapped tree wins over an apparent patch of grey in its cell.
+      const stride=Math.ceil(raw.size/4),total=stride*stride;
+      const ids=list=>new Set(list.slice(0,total).filter(q=>Number.isInteger(q)&&q>=0&&q<total));
+      const paved=ids(layer.hints.paved),green=ids(layer.hints.green);
+      for(const id of green)paved.delete(id);
+      const protect=(x,z)=>paved.delete(Math.floor((x+raw.size/2)/4)+stride*Math.floor((z+raw.size/2)/4));
+      for(const p of result.plateauTrees||[])protect(p.x,p.z);
+      for(const p of raw.trees||[])if(Array.isArray(p))protect(...p);
+      result.groundHints={paved:[...paved],green:[...green]};
+      used+=paved.size+green.size;
     }
-    if(used){result.credits.push(layer.credit);count++;}
+    if(used){
+      result.credits.push(layer.credit);count++;
+      (result.dataSources||={})[key]={credit:layer.credit,sources:layer.sources||[],fetched:layer.fetched??null,imported:layer.imported??null};
+    }
+  }
+  // Unlike live regional requests, this optional inventory is an offline
+  // clipped layer and must match its original map centre and dimensions.
+  const street=layers?.streetTrees;
+  if(options.streetTrees!==false&&street?.credit?.text&&Array.isArray(street.center)&&
+    street.center.length===2&&street.center.every((v,i)=>Number.isFinite(v)&&Math.abs(v-raw.center[i])<1e-7)&&street.size===raw.size){
+    const evidence=matchStreetTrees(result.plateauTrees||[],street.vegetation,raw.size);
+    if(evidence.stats.records){
+      result.plateauTrees=evidence.plateau;
+      result.streetTreeRoots=evidence.additions;
+      result.streetTreeEvidence=evidence.stats;
+      result.credits.push(street.credit);count++;
+      result.dataSources.streetTrees={credit:street.credit,sources:street.sources||[],fetched:street.fetched??null,imported:street.imported??null};
+    }
   }
   if(count) result.credits.push({text:'CC BY 4.0',link:cc});
   return result;

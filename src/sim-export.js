@@ -1,8 +1,13 @@
+import {validObservedRoadWidths} from './road-width-evidence.js';
+import { localFrame } from './coordinates.js';
 // The export that simulations read: format `hakoniwa-sim-v1` (docs/SIM_EXPORT.md). Everything a program outside needs to move people and cars
 // through the town, with no three.js and no browser on its side: the walkable surface, roads, junctions, signals as a timetable, pedestrian
 // crossings, every fixed obstacle with its kind, level crossings and when they close, tracks and stations, buildings with their doors, places
 // and open areas. What is written comes from the same data the picture was made from (a door here is the door that was drawn).
-// Every value says where it came from: src 'osm' (it was on the map) / 'rule' (filled in by a rule) / 'user' (given in the preset).
+// Legacy row IDs (B0, B1...) identify a building inside a single export.
+// featureKey and evidence describe source identity and attribute provenance.
+import { buildingEvidence, buildingKeys, siteByBuilding } from './feature-evidence.js';
+import { spatialReference } from './geo-reference.js';
 import { C } from './surface.js';
 
 const surfaceName = v => (Object.entries(C).find(q => q[1] === v)?.[0] || 'other').toLowerCase();
@@ -17,10 +22,12 @@ import { buildRoadGraph, unreachableLanes, ROAD_RULES, DRIVE } from './road-grap
 
 export function exportSim(world, parts = {}) {
   const { scene, surface, preset } = world, roads = scene.roads, half = scene.size / 2;
-  const meta = { format: 'hakoniwa-sim-v1', name: scene.name || null, size: scene.size, cell: surface.cell,
+  const frame = localFrame(scene.center);
+  const reference=spatialReference(scene);
+  const meta = { reference, mapInfo:scene.mapInfo||null, dataSources:scene.dataSources||{}, format: 'hakoniwa-sim-v1', name: scene.name || null, size: scene.size, cell: surface.cell,
     axes: { x: 'east', z: 'south', y: 'up' }, units: { length: 'm', time: 's', speed: 'm/s' },
-    origin: scene.center ? { lat: scene.center[0], lon: scene.center[1], projection: 'local tangent plane (equirectangular about the origin)' } : null,
-    bbox: scene.center ? (() => { const [lat, lon] = scene.center, dLat = half / 110940, dLon = half / (111320 * Math.cos(lat * Math.PI / 180)); return { west: lon - dLon, south: lat - dLat, east: lon + dLon, north: lat + dLat }; })() : null,
+    origin: frame ? { lat: frame.lat, lon: frame.lon, projection: 'local tangent plane (equirectangular about the origin)' } : null,
+    bbox: frame?.bounds(scene.size) ?? null,
     driveSide: 'left', osmAttributes: scene.osm ? { source: scene.osm.source, fetched: scene.osm.fetched, ways: scene.osm.ways.length } : null, city: { preset: preset.name || 'japan-city', seed: preset.seed ?? 1 }, credits: scene.credits || [] };
 
   // --- The road network: roads cut at junctions, lanes, and which lane leads into which (road-graph.js); tracks; footways ---
@@ -124,11 +131,14 @@ export function exportSim(world, parts = {}) {
   const settle = e => { const [fx, fz] = e.facing, tx = -fz, tz = fx, x0 = e.x - fx * 0.8, z0 = e.z - fz * 0.8;
     for (const [out, side] of [[0.8, 0], [1.1, 0], [0.6, 0], [1.4, 0], [0.9, 0.5], [0.9, -0.5], [1.2, 0.8], [1.2, -0.8], [1.6, 0], [1.5, 1.1], [1.5, -1.1]]) { const x = x0 + fx * out + tx * side, z = z0 + fz * out + tz * side; if (freeAt(x, z)) return { x, z, ok: true }; }
     return { x: e.x, z: e.z, ok: false }; };
+  const keys=buildingKeys(scene,frame),sites=siteByBuilding(surface);
   const buildings = scene.buildings.map((b, i) => { const ring = b.rings[0], mine = (byBuilding.get(i) || []).map((e0, k) => { const at = settle(e0), e = { ...e0, x: at.x, z: at.z }, id = `E${i}.${k}`, near = nearestRoad(segPts, e.x, e.z);
       entrances.push({ id, building: `B${i}`, x: r2(e.x), z: r2(e.z), layer: 0, facing: [r2(e.facing[0]), r2(e.facing[1])], main: e.main, width: e.width, road: near.index != null ? roadId.get(near.index) : null, walkable: at.ok, src: 'rule' }); return id; });
     const area = areaOf(ring);
-    return { id: `B${i}`, footprint: ring.map(P2), area: r2(area), height: b.height, floors: b.levels || Math.max(1, Math.round((b.height || 3) / 3)), kind: b.kind, use: { ground: b.kind === 'shed' ? 'storage' : b.kind === 'tower' ? 'commercial' : ['shop', 'office', 'public', 'temple', 'shrine', 'warehouse'].includes(b.kind) ? b.kind : 'residential', upper: b.kind === 'shed' ? 'storage' : b.kind === 'tower' ? 'office' : b.kind === 'shop' || b.kind === 'townhouse' || b.kind === 'house' || b.kind === 'apartment' ? 'residential' : b.kind },
-      pois: [], landmark: b.landmark || null, entrances: mine, src: { height: b.known ? 'osm' : 'rule', floors: 'rule', kind: 'rule', use: 'rule' } }; });
+    const site=sites.get(i),evidence=buildingEvidence(scene,b,site),kind=evidence.kind.value;
+    return { id: `B${i}`, featureKey:keys[i].key, identity:keys[i].identity,
+      sourceIds:{osm:keys[i].osm,plateau:keys[i].plateau},evidence, footprint: ring.map(P2), area: r2(area), height: b.height, floors: b.levels || Math.max(1, Math.round((b.height || 3) / 3)), kind, use: { ground: kind === 'shed' ? 'storage' : kind === 'tower' ? 'commercial' : ['shop', 'office', 'public', 'temple', 'shrine', 'warehouse'].includes(kind) ? kind : 'residential', upper: kind === 'shed' ? 'storage' : kind === 'tower' ? 'office' : kind === 'shop' || kind === 'townhouse' || kind === 'house' || kind === 'apartment' ? 'residential' : kind },
+      pois: [], landmark: site?.id || b.landmark || null, entrances: mine, src: { height:evidence.height.source, floors:evidence.levels.source, kind:evidence.kind.source, use:'rule' } }; });
   const inRing = (ring, x, z) => { let inside = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, zi] = ring[i], [xj, zj] = ring[j]; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inside = !inside; } return inside; };
   const pois = (scene.pois || []).map((p, i) => { let b = scene.buildings.findIndex(q => inRing(q.rings[0], p.x, p.z));
     if (b < 0) { let bd = 25; scene.buildings.forEach((q, k) => { const c = q.rings[0].reduce((s, v) => [s[0] + v[0] / q.rings[0].length, s[1] + v[1] / q.rings[0].length], [0, 0]), d = Math.hypot(c[0] - p.x, c[1] - p.z); if (d < bd) { bd = d; b = k; } }); }
@@ -248,7 +258,11 @@ export function exportSim(world, parts = {}) {
     groundNote: 'runoff: share of rain that runs off (rational method); manning: roughness n for surface flow; albedo: share of sunlight reflected. Typical figures by kind of ground, not measured in this town.',
     kerb: { height: 0.14, note: 'the height grid is one smooth surface: the pavement stands this much above the carriageway beside it, and that step is not in the grid', src: 'rule' },
     drains: (surface.drains || []).map((d, i) => ({ id: `D${i}`, x: r2(d[0]), z: r2(d[1]), y: r2(surface.heightAt(d[0], d[1])), src: 'rule' })),
-    trees: (surface.treeList || []).map((t, i) => ({ id: `TR${i}`, x: r2(t.x), z: r2(t.z), y: r2(surface.heightAt(t.x, t.z)), height: r2(t.height), crown: r2(t.crown), kind: t.kind, solid: t.solid, removed: Boolean(surface.solids.byId(t.solid)?.off), src: 'rule' })),
+    trees: (surface.treeList || []).map((t, i) => ({ id: `TR${i}`, x: r2(t.x), z: r2(t.z), y: r2(surface.heightAt(t.x, t.z)), height: r2(t.height), crown: r2(t.crown), kind: t.kind, solid: t.solid, removed: Boolean(surface.solids.byId(t.solid)?.off),
+      ...(t.survey?{src:t.survey.surveyType||'plateau',sourceId:t.survey.id,dataset:t.survey.source??null,
+        species:t.survey.species??null,speciesCode:t.survey.code??null,trunkDiameter:t.survey.trunk??null,
+        heightSource:t.survey.height?(t.survey.surveyType||'plateau'):'rule',crownSource:'rule',kindSource:'rule',
+        ...(t.survey.crownSpread?{measuredCrownSpread:t.survey.crownSpread,measuredCrownSource:t.survey.crownSource||t.survey.surveyType,streetSourceId:t.survey.streetId||t.survey.id}:{})}:{src:'rule'}) })),
     conditions: parts.conditions || null, src: 'rule' };
   // (T10) no open edge on a deck: every cell on the rim of a deck, a footbridge, a platform up on a viaduct or the stairs to it that stands more than
   // 1.2 m above the ground has a railing or a wall beside it. An open edge is a place where a walker would step off into the air.
@@ -259,7 +273,8 @@ export function exportSim(world, parts = {}) {
         if (surface.canWalk(x, z, y) && !surface.solids.hit(x + dc * cell * 0.9, z + dr * cell * 0.9, y, 0.3) && !surface.solids.hit(x + dc * cell * 0.5, z + dr * cell * 0.5, y, 0.3) && open.length < 40) open.push([r2(x), r2(z), r2(y)]); } }
     return { rimCells: rim, open }; })();
   const lanesOnSolids = solids.filter(q => q.blocksCars).length, unreachable = unreachableLanes(graph);
-  const json = { meta, surface: surfaceOut, decks: [...decks, ...stationDecks], roads: graph.roads, lanes: graph.lanes, footways, junctions, gates, signals, crosswalks, solids, parkedCars, levelCrossings, tracks, stations, busStops, mapPoints, buildings, entrances, pois, areas, physics, interventions: parts.interventions || [],
+  const roadWidthEvidence=validObservedRoadWidths(scene);
+  const json = { meta, ...(roadWidthEvidence.length?{roadWidthEvidence}:{}), ...(scene.mappedTorii?.length?{ceremonialGates:scene.mappedTorii}:{}), surface: surfaceOut, decks: [...decks, ...stationDecks], roads: graph.roads, lanes: graph.lanes, footways, junctions, gates, signals, crosswalks, solids, parkedCars, levelCrossings, tracks, stations, busStops, mapPoints, buildings, entrances, pois, areas, physics, interventions: parts.interventions || [],
     checks: { stopLinesPastACrossing: [...new Set(stopPastCrossing)], lanesThatReachNoGate: unreachable, solidsOnCarriageway: lanesOnSolids, entrancesBlocked: entrances.filter(e => !e.walkable).map(e => e.id), buildingsWithAWayIn: r2(buildings.filter(b => b.entrances.some(id => entrances.find(e => e.id === id)?.walkable)).length / Math.max(1, buildings.filter(b => b.entrances.length).length)), walk, deckEdgesOpen: deckEdges.open, deckRimCells: deckEdges.rimCells,
       signalsOnMap: osmNodes.filter(q => q.kind === 'signal').length, signals: signals.length },
     notYet: ['a way in through the wall where a deck enters a building', 'lifts as links between layers', 'ground under an elevated track', 'parking', 'zones', 'train timetable input', 'soil and sewer capacity', 'roof shapes for wind'] };

@@ -1,3 +1,9 @@
+import {walkingEntrances} from './arrival.js';
+import {mountSoundPanel} from './sound-panel.js';
+import { mountStudyPanel } from './study-panel.js';
+import { normaliseCenter } from './coordinates.js';
+import { selectedPlace } from './local-details.js';
+import { solarPanel } from './solar-panel.js';
 import { pointInPolygon } from './geo.js';
 import { inRegion, regionalData, prepareRegion } from './regional.js';
 import { tokyoPoints } from './tokyo-las.js';
@@ -96,22 +102,28 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
-export async function boot() {
+export async function boot({sound:sharedSound=null}={}) {
   const start = globalThis.HAKONIWA_START || {};                    // an embedding page can set the first place and the language
   if (start.lang) setLanguage(start.lang);
   let lastStatus = ['status.loading', {}];
   const status = (key, values = {}) => { lastStatus = [key, values]; byId('status').textContent = key.includes('.') && !key.includes(' ') ? t(key, values) : key; };
   if (location.protocol.startsWith('http')) await loadLandmarkPacks();
-  const game = createGame(byId('view'), { finish: 'real', onStatus: status, onAutoLight: (step, fps) => { byId('light').checked = true;
-    if (step === 1) byId('reflect').checked = false;
-    if (step === 2) { byId('finish').value = 'plain'; byId('outline-row').hidden = true; }
-    status(step === 1 ? 'status.autoLight' : 'status.autoPlain', { fps }); } });
+  const audio=mountSoundPanel(sharedSound);
+  const sound=audio.sound;
+  const game = createGame(byId('view'), { sound, finish: 'real', onStatus: status, onAutoLight: (_step, fps) => {
+    status('status.autoShadow', { fps }); } });
+  const sunlight=solarPanel();
   const state = { raw: null, scene: null, world: null, candidates: [] };
-  globalThis.hakoniwa = { game, state, registerLandmarks, registerBuilder, listLandmarks };                            // so the console and automated tests can reach it
+  const lab=mountStudyPanel(game,sunlight,download,async settings=>{
+    sunlight.restore(settings);
+    if(state.world&&state.lightPreset&&game.relight(makeLook(state.lightPreset,sunlight.setPlace(state.scene))))showFacts();
+    else await rebuild();
+  });
+  globalThis.hakoniwa = { game, state, registerLandmarks, registerBuilder, listLandmarks, study:lab.study, refreshStudy:lab.refresh };                            // so the console and automated tests can reach it
 
   // Choices and labels. Call this again when the language changes.
   const selects = [['preset', PRESETS, 'preset', 'japan-city'], ['policy', Object.keys(WALK_POLICIES), 'policy', 'free'], 
-    ['weather', Object.keys(WEATHERS), 'weather', 'clear'], ['season', Object.keys(SEASONS), 'season', 'spring'], ['finish', ['real', 'crisp', 'takabounce', 'anime', 'plain'], 'finish', 'real']];
+    ['weather', Object.keys(WEATHERS), 'weather', 'clear'], ['season', ['auto',...Object.keys(SEASONS)], 'season', 'auto'], ['finish', ['real', 'crisp', 'takabounce', 'anime', 'plain'], 'finish', 'real']];
   function showFacts() {
     if (!state.world) return;
     const s = state.world.stats, scene = state.scene;
@@ -126,7 +138,20 @@ export async function boot() {
     avatarNote = [key, values];
     byId('avatar-note').textContent = t(key, values);
   }
+  function refreshEntrances() {
+    const select=byId('entrance-site'),current=select.value;
+    const sites=walkingEntrances(state.world?.surface);
+    select.replaceChildren(...sites.map(site=>new Option(
+      getLanguage()==='en' && site.names?.length ? site.names.at(-1):site.name,site.id)));
+    byId('entrance-row').hidden=!sites.length;
+    if(sites.some(s=>s.id===current))select.value=current;
+  }
+  byId('entrance-visit').onclick=()=>{
+    if(!game.visitEntrance(byId('entrance-site').value))return status('entry.failed');
+    game.canvas.focus();
+  };
   function applyLanguage() {
+    refreshEntrances();
     if (avatarNote) showAvatarNote(...avatarNote);
     document.documentElement.lang = getLanguage();
     for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
@@ -138,22 +163,39 @@ export async function boot() {
       el.value = current;
     }
     byId('toggle').textContent = t(byId('panel').classList.contains('closed') ? 'panel.open' : 'panel.close');
-    status(...lastStatus); showFacts(); advancedLabels();
+    status(...lastStatus); showFacts(); advancedLabels(); sunlight.update();
+    audio.language();lab.language();
   }
   byId('language').replaceChildren(...Object.entries(LANGUAGES).map(([value, label]) => new Option(label, value)));
   byId('language').value = getLanguage();
   byId('language').onchange = () => { setLanguage(byId('language').value); applyLanguage(); };
   applyLanguage();
 
-  const regionOptions=()=>Object.fromEntries(['commercial','plateau','aerial','points'].map(k=>[k,byId(k).checked]));
+  const regionOptions=()=>({...Object.fromEntries(['commercial','plateau','aerial','points'].map(k=>[k,byId(k).checked])),streetTrees:true});
   const report=key=>{ byId('region-report').textContent=t('region.'+key); };
   const refreshShops = byId('refresh-shops');
+  function makeLook(preset,settings) {
+    const look = applyConditions(preset, settings);
+    // "More settings": override the preset's values (clouds and haze are multipliers; train count and viaduct height are used as given)
+    const trains = Number(byId('trains').value), rail = { ...(look.props.railway || {}), viaductHeight: Number(byId('viaduct').value) };
+    if (trains >= 0) rail.trains = trains;
+    look.mood = { ...look.mood, clouds: Math.round((look.mood.clouds || 0) * Number(byId('clouds').value)), fogDensity: look.mood.fogDensity * Number(byId('fog').value) };
+    look.props = { ...look.props, railway: rail };
+    look.trees = { ...look.trees, street: { ...look.trees.street, amount: Number(byId('street-trees').value) } };
+    look.showShopNames = byId('shop-names').checked;
+    look.architecturalDetail = byId('realism').checked;
+    return look;
+  }
+  let buildNumber=0;
   async function rebuild() {
+    const build=++buildNumber;
     refreshShops.hidden = true;
     if (!state.raw && !state.scene) return;
+    state.raw=normaliseCenter(state.raw);
     status('status.building');
     await new Promise(resolve => setTimeout(resolve, 30));           // let the message show first
     const preset = await loadPreset(byId('preset').value);
+    if(build!==buildNumber)return;
     const scene = state.raw ? buildScene(state.raw, preset,regionOptions()) : state.scene;
     const regional = inRegion(state.raw?.center);
     byId('regional-panel').hidden=!regional;
@@ -163,22 +205,18 @@ export async function boot() {
     }
     state.scene = scene;
     const previous = state.world;
-    const look = applyConditions(preset, { time: Number(byId('time').value), weather: byId('weather').value, season: byId('season').value });
-    // "More settings": override the preset's values (clouds and haze are multipliers; train count and viaduct height are used as given)
-    const trains = Number(byId('trains').value), rail = { ...(look.props.railway || {}), viaductHeight: Number(byId('viaduct').value) };
-    if (trains >= 0) rail.trains = trains;
-    look.mood = { ...look.mood, clouds: Math.round((look.mood.clouds || 0) * Number(byId('clouds').value)), fogDensity: look.mood.fogDensity * Number(byId('fog').value) };
-    look.props = { ...look.props, railway: rail };
-    look.trees = { ...look.trees, street: { ...look.trees.street, amount: Number(byId('street-trees').value) } };
-    if (previous) disposeWorld(previous);   // free the old town's buffers and textures before the new one is built, so the two are never both held by the graphics card
+    const look=makeLook(preset,sunlight.setPlace(scene));
+    state.lightPreset=preset;
     await fontsReady;                        // the sign faces (fonts.js) must be there before the first sign is painted
-    look.showShopNames = byId('shop-names').checked;
-    look.architecturalDetail = byId('realism').checked;
+    if(build!==buildNumber)return;
+    if (previous) disposeWorld(previous);   // free the old town's buffers and textures before the new one is built, so the two are never both held by the graphics card
     state.world = buildWorld(scene, look);
     const source = state.raw || state.scene, keep = Boolean(previous) && state.builtFrom === source;   // when only the look changed and the place is the same, the character and camera stay put
     state.builtFrom = source;
     game.setWorld(state.world, { keep });
+    refreshEntrances();
     game.setPolicy(byId('policy').value);
+    lab.bind(state.world,keep);
     if (scene.extras?.models?.length) await game.loadModels(scene.extras.models);
     byId('title').textContent = scene.name;
     byId('credit').replaceChildren(...(scene.credits || []).map(c => Object.assign(document.createElement('a'), { href: c.link || '#', target: '_blank', rel: 'noopener', textContent: c.text })));
@@ -228,10 +266,16 @@ export async function boot() {
       byId('commercial').checked=false;byId('global-dem').disabled=false;status('region.block');
     }
   });
-  for (const id of ['time', 'weather', 'season', 'preset', 'realism', 'shop-names']) byId(id).onchange = guard(rebuild);
-  const showTime = () => { const h = Number(byId('time').value) % 24; byId('time-label').textContent = `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`; };
-  byId('time').oninput = () => { showTime(); game.previewTime(Number(byId('time').value)); };      // while dragging, only the sun and light move; on release the window lights and sky are rebuilt too
-  showTime();
+  for (const id of ['weather', 'season', 'preset', 'realism', 'shop-names']) byId(id).onchange = guard(rebuild);
+  sunlight.bind(guard(async()=>{
+    if(!state.world || !state.lightPreset || state.builtFrom!==(state.raw||state.scene))return rebuild();
+    const look=makeLook(state.lightPreset,sunlight.update());
+    if(!game.relight(look))return rebuild();
+    showFacts();
+  }),settings=>{
+    if(state.world && state.lightPreset)game.previewTime(settings.time,makeLook(state.lightPreset,settings));
+  });
+  if (start.lighting) sunlight.restore(start.lighting);
   byId('search').onclick = guard(async () => {
     const query = byId('place').value.trim();
     if (!query) return status('status.needPlace');
@@ -258,7 +302,8 @@ export async function boot() {
   byId('generate').onclick = guard(async () => {
     const lat = Number(byId('lat').value), lon = Number(byId('lon').value), size = Number(byId('size').value);
     if (!byId('lat').value || !byId('lon').value) return status('status.needLatLon');
-    const name = state.candidates[byId('candidates').value]?.name || '';
+    const selected=selectedPlace(state.candidates[byId('candidates').value],lat,lon);
+    const name = selected?.name || '';
     byId('generate').disabled = true;
     try {
       if(!(lat>-85 && lat<85 && lon>=-180 && lon<=180)) return status('fetch.badLatLon');
@@ -273,12 +318,13 @@ export async function boot() {
         }
         return status('region.keep');
       }
+      if (selected?.countryCode) next.countryCode=selected.countryCode;
       state.raw=next;
       state.scene=null;
       await rebuild();
       if(inRegion(state.raw.center)) void loadRegion();
       { const raw = state.raw; raw.osmReady?.then(osm => { if (state.raw !== raw) return; if (osm) { if (state.scene) {
-        refreshShops.hidden = state.scene.osm === osm || !(osm.buildingDetails?.length || osm.businesses?.length || osm.sites?.length ||
+        refreshShops.hidden = state.scene.osm === osm || !(osm.buildingDetails?.length || osm.businesses?.length || osm.sites?.length || osm.parkAreas?.length || osm.parkTracks?.length || osm.rides?.length ||
           osm.nodes?.some(n => n.kind.startsWith('station') || n.kind==='entrance' || n.kind==='bus_stop') ||
           osm.ways?.some(w => w.crosswalk || w.busOnly));
         state.scene.osm = osm;
@@ -384,6 +430,10 @@ export async function boot() {
     }
     report(found);
     if (file.name) showAvatarNote('avatar.active', { name: file.name });
+    // Embeddings may switch from a saved view to the character. Notify
+    // them only after the GLB has loaded and never expose the file.
+    byId('avatar').dispatchEvent(new Event('avatarready'));
+    return true;
   };
   // Both the local file picker and a drop feed the existing GLB loader.
   // The creator link never receives the current scene or the selected file.
@@ -422,7 +472,7 @@ export async function boot() {
       event.target.value='';
       return status('region.block');
     }
-    if (data.format === SCENE_FORMAT) { state.scene = data; state.raw = null; if (PRESETS.includes(data.preset)) byId('preset').value = data.preset; }
+    if (data.format === SCENE_FORMAT) { state.scene = data; state.raw = null; sunlight.restore(data.lighting); if (PRESETS.includes(data.preset)) byId('preset').value = data.preset; }
     else if (data.format === 'hakoniwa-raw-v1') { state.raw = data; state.scene = null; }
     else if (Array.isArray(data.elements) && state.raw?.center) {
       event.target.value = '';
@@ -448,10 +498,10 @@ export async function boot() {
     return safe;
   }
   const stem = () => (state.scene?.name || 'hakoniwa').split(',')[0].trim().replace(/[\\/:*?"<>|\s]+/g, '_') || 'hakoniwa';
-  byId('save-scene').onclick = () => download(new Blob([JSON.stringify(state.scene)], { type: 'application/json' }), stem() + '.scene.json');
+  byId('save-scene').onclick = () => download(new Blob([JSON.stringify({...state.scene,lighting:sunlight.snapshot()})], { type: 'application/json' }), stem() + '.scene.json');
   byId('save-raw').onclick = () => download(new Blob([JSON.stringify(rawForExport())], { type: 'application/json' }), stem() + '.raw.json');
   byId('save-kit').onclick = guard(async () => {
-    const name = byId('preset').value, files = [{ name: 'START_HERE.md', data: startHere(state.scene, name) }, { name: 'scene.json', data: JSON.stringify(state.scene) }, { name: 'preset.json', data: JSON.stringify(await loadPreset(name), null, 2) }];
+    const name = byId('preset').value, files = [{ name: 'START_HERE.md', data: startHere(state.scene, name) }, { name: 'scene.json', data: JSON.stringify({...state.scene,lighting:sunlight.snapshot()}) }, { name: 'preset.json', data: JSON.stringify(await loadPreset(name), null, 2) }];
     for (const path of KIT_DOCS) files.push({ name: path, data: await loadText(path) });
     const folder = stem() + '-ai-kit';
     download(makeZip(files.map(f => ({ name: `${folder}/${f.name}`, data: f.data }))), folder + '.zip');
@@ -481,8 +531,24 @@ export async function boot() {
     if (blob) { download(blob, stem() + (blob.type.includes('mp4') ? '.mp4' : '.webm')); status('status.recordSaved'); }
   });
   byId('stop').onclick = () => game.recording?.stop();
-  byId('toggle').onclick = () => { const closed = byId('panel').classList.toggle('closed'); byId('toggle').textContent = t(closed ? 'panel.open' : 'panel.close'); };
+  byId('toggle').onclick = () => {
+    const closed = byId('panel').classList.toggle('closed');
+    byId('toggle').textContent = t(closed ? 'panel.open' : 'panel.close');
+    // A focused button consumes Space. Closing settings hands movement back to the street.
+    if (closed && game.world) game.canvas.focus({preventScroll:true});
+  };
 
+  // A hosted edition can switch between packaged maps without rebuilding
+  // the renderer, reloading an avatar, or registering a second set of keys.
+  async function showTown(raw, lighting) {
+    if (!raw || raw.format !== 'hakoniwa-raw-v1' || !Array.isArray(raw.center)
+        || raw.center.length !== 2 || !raw.center.every(Number.isFinite)) throw Error(t('status.badJson'));
+    if (game.recording) throw Error(t('status.recording'));
+    if (lighting) sunlight.restore(lighting);
+    state.raw = raw;
+    state.scene = null;
+    await rebuild();
+  }
   if (start.raw) { state.raw = start.raw; await guard(rebuild)(); }
   else if (start.place) {                                            // given a place name, search and build from the first match
     byId('place').value = start.place; if (start.size) byId('size').value = start.size;
@@ -495,9 +561,10 @@ export async function boot() {
   if (start.avatar && !avatarRequest && location.protocol.startsWith('http')) {
     try {
       const url = new URL(start.avatar, location.href);
-      if (url.origin !== location.origin) return;
+      if (url.origin !== location.origin) return { loadCharacter, showTown };
       const response = await fetch(url, { redirect: 'error' });
       if (response.ok && !avatarRequest) await loadCharacter(response);
     } catch (error) { console.warn('Optional starter character unavailable', error); }
   }
+  return { loadCharacter, showTown };
 }

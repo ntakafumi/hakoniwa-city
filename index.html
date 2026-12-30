@@ -10,14 +10,24 @@ html,body{height:100%;margin:0}
 body{font:14px/1.5 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif;color:#1c2b30;background:#cfe3ea;overflow:hidden}
 #view{position:fixed;inset:0}
 canvas{display:block;width:100%;height:100%;outline:none;touch-action:none}
-#panel{position:fixed;left:12px;top:12px;width:318px;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain;z-index:2;background:#fffffff2;border-radius:12px;padding:12px 14px;box-shadow:0 6px 24px #1c2b3033}
+#panel{position:fixed;left:12px;top:12px;width:318px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain;z-index:2;background:#fffffff2;border-radius:12px;padding:12px 14px;box-shadow:0 6px 24px #1c2b3033}
 #panel.closed>:not(header){display:none}
-#panel.closed{width:auto}
+#panel.closed{width:auto;padding-block:8px}
 header{display:flex;justify-content:space-between;align-items:center;gap:10px}
-h1{font-size:16px;margin:0;letter-spacing:.02em}
+header h1{flex:0 1 auto;width:142px;min-width:0;margin:0;line-height:0}
+#panel.closed h1{width:153px}
+.city-logo{display:block;width:100%;height:auto}
+header .head{flex:none;font-size:13px;white-space:nowrap}
+header #toggle{padding:5px 8px}
+@media(max-width:359px){
+  #panel{padding-inline:9px}
+  #panel header{gap:5px}
+  #panel .head{gap:4px;font-size:12px}
+  #panel .head select{padding-inline:3px}
+}
 h2{font-size:12px;margin:12px 0 4px;color:#4b6068;font-weight:600}
 label{display:block;font-size:12px;color:#4b6068;margin-top:6px}
-input[type=text],input[type=number],select{width:100%;font:inherit;padding:6px 8px;border:1px solid #b9c9ce;border-radius:6px;background:#fff;color:inherit}
+input[type=text],input[type=number],input[type=date],select{width:100%;font:inherit;padding:6px 8px;border:1px solid #b9c9ce;border-radius:6px;background:#fff;color:inherit}
 .row{display:flex;gap:6px;align-items:end}
 .row>*{flex:1;min-width:0}
 .row>button{flex:0 0 auto}
@@ -32,6 +42,44 @@ button.primary{background:#1d5a6e;border-color:#1d5a6e;color:#fff;font-weight:60
 .check input{margin:0}
 .slider{display:flex;flex-direction:column;gap:2px;margin-top:6px;font-size:12px;color:#3d5560}
 [hidden]{display:none!important}
+#study{margin:9px 0 4px;border:1px solid #b7cfd6;border-radius:9px;background:#f3f8fa;padding:8px 9px;font-size:12px}
+#study summary{cursor:pointer;color:#175769;font-size:13px;font-weight:600}
+#study summary strong{background:#125666;color:white;border-radius:4px;padding:2px 5px;margin-right:4px;font-size:11px;letter-spacing:.06em}
+#study .buttons{margin:6px 0}
+#study .buttons>*{margin-top:0;font-size:12px}
+#study output,#study small{display:block;overflow-wrap:anywhere;white-space:pre-line;margin:5px 0;line-height:1.55;color:#3e5961}
+#study small{font-size:11px}
+#study .study-pager{align-items:center;justify-content:space-between;display:flex;margin:5px 0}
+#study .study-pager[hidden]{display:none}
+#study .study-pager button{width:auto;padding:3px 8px;margin:0;font-size:12px}
+#study #study-page{font-size:11px;font-variant-numeric:tabular-nums}
+#study #study-info{padding:7px;background:white;border-radius:6px;font-variant-numeric:tabular-nums}
+#study .study-rule{border-top:1px solid #bbcfd3;margin:10px 0}
+#study .study-layer{background:#fff;border-left:4px solid;padding:5px 5px 5px 7px;margin:6px 0;border-radius:4px;overflow-wrap:anywhere}
+#study .study-layer label{display:flex;align-items:center;margin:0;font-weight:600;gap:4px}
+#study .study-layer button{float:right;padding:1px 5px;font-size:12px}
+#study #study-status{color:#9b4016}
+#study button[aria-pressed=true]{background:#195567;color:white}
+#study button:disabled{opacity:.55}
+#solar{margin:5px 0;padding:6px 8px;border:1px solid #c8d8d8;border-radius:7px;background:#f3f9fa}
+#solar summary{font-size:12px;color:#175769;cursor:pointer}
+#solar-zone-label,#solar-report{display:block;font-size:11px;line-height:1.45;color:#365961;overflow-wrap:anywhere}
+#solar-report{font-variant-numeric:tabular-nums}
+#solar-controls .row>button{font-size:12px}
+#solar-offset:disabled{background:#edf3f4}
+#audio-panel{margin:6px 0 3px;padding:6px 8px;background:#f3f8fa;border-radius:8px;border:1px solid #c3d6da}
+#audio-panel summary{cursor:pointer;color:#175769;font-size:13px;font-weight:600}
+#audio-panel summary output{float:right;font-size:11px;font-weight:400}
+#audio-panel .audio-level{display:grid;align-items:center;grid-template-columns:74px minmax(45px,1fr) 33px 49px;gap:3px;margin-top:6px;font-size:11px}
+#audio-panel .audio-level label{margin:0;font-size:12px}
+#audio-panel .audio-level input[type=range]{width:100%;min-width:0;margin:0;accent-color:#17677b}
+#audio-panel .audio-check{display:flex;gap:4px;align-items:center}
+#audio-panel .audio-check input{margin:0}
+#audio-panel .buttons{margin:7px 0 4px;font-size:12px}
+#audio-panel small{font-size:11px;color:#475e68;line-height:1.5}
+#audio-panel .file:has(input:disabled){opacity:.52;cursor:default}
+#audio-panel .file:focus-within{outline:2px solid #136782}
+@media(max-width:340px){#audio-panel .audio-level{grid-template-columns:64px 1fr 30px 44px}}
 #advanced{margin-top:6px}
 #advanced summary{cursor:pointer;color:#47606a;font-size:13px;padding:2px 0}
 .slider input{width:100%;margin:0}
@@ -66,7 +114,7 @@ body.photo #panel,body.photo #bar{display:none}
 <body>
 <div id="view"></div>
 <section id="panel" aria-label="Settings">
-  <header><h1>HakoniwaCity</h1><span class="head"><select id="language" aria-label="Language"></select><button id="toggle" data-i18n="panel.close">Close</button></span></header>
+  <header><h1><img class="city-logo" src="docs/logo/hakoniwa-city.svg" alt="HakoniwaCity" width="956" height="240"></h1><span class="head"><select id="language" aria-label="Language"></select><button id="toggle" data-i18n="panel.close">Close</button></span></header>
 
   <h2 data-i18n="panel.place">1. Place</h2>
   <div class="row"><input id="place" type="text" aria-label="Place name"><button id="search" data-i18n="panel.search">Search</button></div>
@@ -94,13 +142,38 @@ body.photo #panel,body.photo #bar{display:none}
   <label><span data-i18n="panel.names">Display mapped shop names</span><input type="checkbox" id="shop-names" checked></label>
   <label><span id="detail-label" data-i18n="panel.detail">Architecture HD</span><input type="checkbox" id="realism" checked></label>
   <label><span data-i18n="panel.preset">Preset</span><select id="preset"></select></label>
-  <label class="slider"><span><span data-i18n="panel.time">Time</span> <output id="time-label">15:00</output></span><input id="time" type="range" min="0" max="24" step="0.25" value="15"></label>
+  <label class="slider"><span><span data-i18n="panel.time">Time</span> <output id="time-label">15:00</output></span><input id="time" type="range" min="0" max="24" step="0.016666666666666666" value="15"></label>
+  <details id="solar">
+    <summary><span data-i18n="solar.title">Sun by location and date</span> <output id="solar-report"></output></summary>
+    <label class="check"><input type="checkbox" id="solar-on" checked><span data-i18n="solar.on">Use the town’s location</span></label>
+    <div id="solar-controls">
+      <div class="row">
+        <label><span data-i18n="solar.date">Local date</span><input type="date" id="solar-date" min="1800-01-01" max="2199-12-31"></label>
+        <button id="solar-now" data-i18n="solar.now" type="button">Now</button>
+      </div>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="solar-manual"><span data-i18n="solar.fix">Set offset</span></label>
+        <label><span data-i18n="solar.utc">UTC offset (h)</span><input type="number" id="solar-offset" min="-12" max="14" step="0.25" disabled></label>
+      </div>
+      <small id="solar-zone-label"></small>
+    </div>
+  </details>
   <div class="row"><label><span data-i18n="panel.weather">Weather</span><select id="weather"></select></label><label><span data-i18n="panel.season">Season</span><select id="season"></select></label></div>
   <div class="row"><label><span data-i18n="panel.policy">Walkable area</span><select id="policy"></select></label><label><span data-i18n="panel.finish">Finish</span><select id="finish"></select></label></div>
   <label class="check"><input id="reflect" type="checkbox" checked> <span data-i18n="panel.reflect">Reflections on water (heavier)</span></label>
   <label class="check"><input id="quality-lock" type="checkbox"> <span data-i18n="panel.lock">Lock high quality (2×, high GPU load)</span></label>
   <label class="check"><input id="light" type="checkbox"> <span data-i18n="panel.light">Run lighter (for slower computers)</span></label>
   <label class="check"><input id="backdrop" type="checkbox"> <span data-i18n="panel.backdrop">Distant hills beyond the town</span></label>
+  <details id="audio-panel">
+    <summary><span data-sound="title"></span><output id="audio-status" aria-live="polite"></output></summary>
+    <label class="audio-check"><input type="checkbox" id="audio-on"><span data-sound="master"></span></label>
+    <div id="audio-levels"></div>
+    <div class="buttons">
+      <label class="file"><span data-sound="file"></span><input id="audio-file" type="file" accept="audio/*" multiple disabled></label>
+      <button id="audio-reset" data-sound="reset" disabled></button>
+    </div>
+    <small data-sound="help"></small>
+  </details>
   <details id="advanced"><summary data-i18n="panel.advanced">More settings</summary>
     <label class="slider"><span><span data-i18n="panel.clouds">Clouds</span> <output id="clouds-label">×1.0</output></span><input id="clouds" type="range" min="0" max="2.5" step="0.1" value="1"></label>
     <label class="slider"><span><span data-i18n="panel.fog">Haze</span> <output id="fog-label">×1.0</output></span><input id="fog" type="range" min="0" max="3" step="0.1" value="1"></label>
@@ -123,6 +196,10 @@ body.photo #panel,body.photo #bar{display:none}
     <button id="follow" data-i18n="panel.follow">Follow</button><button id="district-view" data-i18n="panel.district">Above player</button><button id="orbit" data-i18n="panel.orbit">Overview</button><button id="reset" data-i18n="panel.reset">Back to start</button>
     <button id="photo" disabled data-i18n="panel.photo">Photo</button><button id="photo-mode" data-i18n="panel.photoMode">Photo mode (H)</button><button id="record" disabled data-i18n="panel.record">Record</button><button id="stop" disabled data-i18n="panel.stop">Stop</button>
   </div>
+  <div id="entrance-row" hidden>
+    <label><span data-i18n="entry.target">Landmark</span><select id="entrance-site"></select></label>
+    <button id="entrance-visit" data-i18n="entry.visit">Go to the front</button>
+  </div>
   <details id="avatar-motions" hidden>
     <summary data-i18n="panel.motions">Assign character animations</summary>
     <div id="motion-options"></div>
@@ -131,6 +208,55 @@ body.photo #panel,body.photo #bar{display:none}
   <label class="slider"><span data-i18n="panel.blur">Background blur</span><input id="blur" type="range" min="0" max="1" step="0.05" value="0"></label>
   <label class="slider" id="outline-row" hidden><span data-i18n="panel.outline">Outlines (anime finish)</span><input id="outline" type="range" min="0" max="1" step="0.05" value="0.6"></label>
 
+  <details id="study" hidden>
+    <summary><strong>GIS</strong> <span data-lab="title"></span></summary>
+    <div class="row">
+      <label><span data-lab="target"></span><select id="study-kind"></select></label>
+      <label><span data-lab="radius"></span><input id="study-radius" type="number" value="60" min="0" max="2000" step="any"></label>
+    </div>
+    <div class="row">
+      <label><span data-lab="usage"></span><select id="study-use"></select></label>
+      <label><span data-lab="height"></span><input id="study-height" type="number" min="0" step="any" placeholder="—"></label>
+    </div>
+    <div id="study-heights">
+      <label><span data-lab="origin"></span><select id="study-source"></select></label>
+      <label class="inline"><input type="checkbox" id="study-inferred" checked><span data-lab="include"></span></label>
+    </div>
+    <div class="buttons">
+      <button id="study-around" data-lab="around"></button>
+      <button id="study-pick" aria-pressed="false" data-lab="pick"></button>
+    </div>
+    <output id="study-count" aria-live="polite"></output>
+    <div class="buttons"><button id="study-fit" data-lab="fit" disabled></button></div>
+    <div id="study-hits" hidden>
+      <div class="study-pager" id="study-pages" hidden>
+        <button id="study-prev" data-lab="prev"></button>
+        <output id="study-page"></output>
+        <button id="study-next" data-lab="next"></button>
+      </div>
+      <select id="study-result" aria-label="GIS"></select>
+      <output id="study-info"></output>
+      <div class="buttons">
+        <button id="study-view" data-lab="view"></button>
+        <button id="study-walk" data-lab="walk"></button>
+      </div>
+    </div>
+    <div class="study-rule"></div>
+    <strong data-lab="overlay"></strong>
+    <label><span data-lab="axes"></span><select id="study-crs"></select></label>
+    <small data-lab="hint"></small>
+    <div class="buttons">
+      <label class="file"><span data-lab="import"></span><input type="file" id="study-file" accept=".csv,.geojson,.json"></label>
+      <button id="study-example" data-lab="example"></button>
+    </div>
+    <div id="study-layers"></div>
+    <div class="buttons">
+      <button id="study-save" data-lab="save"></button>
+      <button id="study-clear" data-lab="clear"></button>
+    </div>
+    <small data-lab="help"></small>
+    <output id="study-status" role="status"></output>
+  </details>
   <h2 data-i18n="panel.save">4. Save and refine</h2>
   <div class="buttons">
     <button id="save-scene" disabled data-i18n="panel.saveScene">Scene JSON</button><button id="save-raw" disabled data-i18n="panel.saveRaw">Raw JSON</button><button id="save-glb" disabled data-i18n="panel.saveGlb">GLB</button><button id="save-kit" disabled data-i18n="panel.saveKit">AI kit (ZIP)</button>

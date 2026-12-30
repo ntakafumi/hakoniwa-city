@@ -1,6 +1,6 @@
 {
   "name": "hakoniwa-city",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Build walkable 3D towns from maps in the browser, with three.js",
   "type": "module",
   "main": "src/index.js",
@@ -22,13 +22,16 @@
     "NOTICE.ja.md",
     "README.ja.md"
   ],
+  "devDependencies": { "terser": "5.48.0" },
   "scripts": {
-    "test": "node tests/avatar-depth.mjs && node tests/smoke.mjs && node tests/shop-context.mjs && node tests/regional.mjs && node tests/cycle-sites.mjs && node tests/tower-supports.mjs && node tests/wall-visibility.mjs && node tests/quad-index.mjs && node tests/avatar-motion.mjs && node tests/sun-survey.mjs && node tests/tower-court.mjs && node tests/approach.mjs && node tests/ground-update.mjs && node tests/bus-bays.mjs && node tests/station-square.mjs && node tests/map-detail.mjs && node tests/mapped-sites.mjs && node tests/street-finish.mjs && node tests/fringe.mjs && node tests/edge-walk.mjs && node tests/chilled-case.mjs && node tests/street-front.mjs && node tests/shop-light.mjs && node tests/retry.mjs && node tests/frame-budget.mjs",
+    "build:source": "node tools/build-single.mjs --source-only",
+    "test": "node tests/motion-credit.mjs && node tests/browser-build.mjs && node tests/avatar-depth.mjs && node tests/avatar-resources.mjs && node tests/smoke.mjs && node tests/shop-context.mjs && node tests/regional.mjs && node tests/cycle-sites.mjs && node tests/tower-supports.mjs && node tests/wall-visibility.mjs && node tests/quad-index.mjs && node tests/detail-boxes.mjs && node tests/detail-export.mjs && node tests/avatar-motion.mjs && node tests/sun-survey.mjs && node tests/tower-court.mjs && node tests/approach.mjs && node tests/ground-update.mjs && node tests/lot-vegetation.mjs && node tests/bus-bays.mjs && node tests/station-square.mjs && node tests/map-detail.mjs && node tests/mapped-sites.mjs && node tests/street-finish.mjs && node tests/fringe.mjs && node tests/edge-walk.mjs && node tests/chilled-case.mjs && node tests/street-front.mjs && node tests/shop-light.mjs && node tests/retry.mjs && node tests/frame-budget.mjs && node tests/spatial.mjs && node tests/canopy.mjs && node tests/parks.mjs && node tests/solar.mjs && node tests/atlas.mjs && node tests/banks.mjs && node tests/local-details.mjs && node tests/tree-distance.mjs && node tests/tree-crown.mjs && node tests/occupied-rooms.mjs && node tests/perimeter.mjs && node tests/water-view.mjs && node tests/rides.mjs && node tests/moon.mjs && node tests/park-garden.mjs && node tests/arrival.mjs && node tests/landmark-places.mjs && node tests/precinct.mjs && node tests/kinki.mjs && node tests/island.mjs && node tests/spatial-study.mjs && node tests/sound.mjs && node tests/neighbor-height.mjs && node tests/horyuji.mjs && node tests/lantern-lettering.mjs && node tests/kiyomizu-front.mjs && node tests/street-tree-evidence.mjs && node tests/observed-road-width.mjs && node tests/kyoko-pond.mjs && node tests/kinkaku-visual-plan.mjs && node tests/vegetation-regression.mjs",
     "demo": "node tools/make-demo.mjs",
     "build": "node tools/build-single.mjs",
     "serve": "python3 -m http.server 8000",
     "check": "node tools/publish-check.mjs",
-    "export-sim": "node tools/export-sim.mjs"
+    "export-sim": "node tools/export-sim.mjs",
+    "build:play": "npm run build && python3 tools/build-play.py"
   },
   "peerDependencies": {
     "three": ">=0.170.0"

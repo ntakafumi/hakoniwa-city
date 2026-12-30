@@ -16,11 +16,20 @@ README・Colab ノートブック・`package.json` の中のリンクは、次�
 ターミナルでこのフォルダーに入り、次を実行します。
 
 ```
-node tools/publish-check.mjs
+npm install --ignore-scripts
+npm test
+npm run check
 ```
 
-テスト、1ファイル版の作り直し、公開対象に実在の地図データが混ざっていないかの確認をまとめて行います。
-「No problems found」と出れば上げられます。
+Node.js 22 で実行します。
+ソース配布用の圧縮だけに Terser を使います。
+圧縮済みの HTML を開くときに Node.js は不要です。
+金閣の実地図がない環境では、テストが合成した池と建物を使います。
+実地図を使う試験では `HAKONIWA_REQUIRE_LOCAL=1 npm test` と指定してください。
+
+`npm run check` はソースの検査です。
+キャラクターの配布条件、実機の描画性能、配布先の動作は別に確認します。
+共通ZIPと高精細キャラクターを内蔵した単体HTMLは、ソースの履歴に含めません。
 
 ## 2. 既存のリポジトリを更新する
 
@@ -37,7 +46,7 @@ GitHub で `hakoniwa-city` という名前の空のリポジトリを作りま�
 ```
 git init -b main
 git add .
-git commit -m "HakoniwaCity 0.3.0"
+git commit -m "HakoniwaCity 0.4.0"
 git remote add origin https://github.com/ntakafumi/hakoniwa-city.git
 git push -u origin main
 ```

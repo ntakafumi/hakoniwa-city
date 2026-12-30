@@ -1,9 +1,20 @@
+import {streetEquipment} from './street-equipment.js';
+import {plantSurvey} from './tree-survey.js';
+import {plantStreetTrees} from './street-tree-plant.js';
+import {TOKYO_TREES} from './street-tree-evidence.js';
+import {pedestrianRail} from './style/pedestrian-rail.js';
+import { crownGeometry } from './tree-crown.js';
+import { plantPark } from './park-garden.js';
+import { parkContext } from './park-context.js';
+import { addBankPlants } from './banks.js';
+import { fillCanopy } from './canopy.js';
 import { waitingRoofs } from './station-square.js';
 import { cycleSites } from './cycle-sites.js';
 // Places trees and street furniture. Positions are chosen from the painted surface classes,
 // so nothing lands inside a building, on water or in the middle of a carriageway. There are many, so they are drawn instanced.
 import * as THREE from 'three';
 import { walkPolyline, distanceField, rng, hash2, strokeLine, pointInPolygon, distToPolyline } from './geo.js';
+import { streetProps } from './local-details.js';
 import { mergeColored, instanced, Batch, instancedByArea, FineBatch, contactShadows } from './mesh.js';
 import { postBoxTexture, recycleBinTexture, vendingTexture, foliageTexture, sprigAtlas, leafCardTexture, shade, stoneTexture, barkTexture, castConcreteTexture, blockWallTexture, plankTexture } from './textures.js';
 import { C, isRoad } from './surface.js';
@@ -62,8 +73,29 @@ function treeGeometry(spec, layered=false) {
   const limb = (a, b, r0, r1, tone = null) => { const from = new THREE.Vector3(...a), to = new THREE.Vector3(...b), d = to.clone().sub(from), h = d.length();
     return { wood: true, geometry: cyl(r1, r0, h * 1.04, r0 > 0.012 ? 10 : 6), gradient: tone ? [tone, tone] : [shade(spec.trunk, -0.2), shade(spec.trunk, 0.12)], matrix: new THREE.Matrix4().compose(from.clone().add(to).multiplyScalar(0.5), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()), new THREE.Vector3(1, 1, 1)), smooth: true }; };
   // Wood and leaves are separate meshes: bark has its own picture (drawn with the leaf picture, a trunk came out blotched like camouflage)
-  const done = parts => { const woods = parts.filter(q => q.wood), rest = parts.filter(q => !woods.includes(q));
-    return { core: rest.length ? mergeColored(rest) : null, trunk: woods.length ? mergeColored(woods) : null, fringe: cards.length ? mergeColored(cards) : null }; };
+  const done = parts => {
+    const woods=parts.filter(q=>q.wood), rest=parts.filter(q=>!q.wood);
+    const result={core:rest.length?mergeColored(rest):null,trunk:woods.length?mergeColored(woods):null,fringe:cards.length?mergeColored(cards):null};
+    if(!layered || !rest.length || !woods.length || !cards.length) return result;
+    // Preserve the existing crown centres, asymmetry, branch directions and colour
+    // ramps. Beyond a block the tiny twigs and individual sprays are sub-pixel.
+    const stems=woods.filter(q=>q.geometry.parameters.radiusBottom>=.011).map(q=>{
+      const {radiusTop,radiusBottom,height}=q.geometry.parameters;
+      return {...q,geometry:new THREE.CylinderGeometry(radiusTop,radiusBottom,height,5,1,true)};
+    });
+    if(!stems.length)return result;
+    const cone=spec.shape==='cone';
+    const lobes=rest.filter((q,i)=>!cone || i%5===0 || i===rest.length-1).map((q,i)=>{
+      const scale=cone?[1.22,1.73,1.5]:[1.72,1.72,1.72];
+      return {...q,geometry:puff(i+1,cone?5:7,3),matrix:q.matrix.clone().scale(new THREE.Vector3(...scale))};
+    });
+    // Sample sprays across the original tree, including tips and hanging willow leaves.
+    const tips=cards.filter((q,i)=>i%4===0 || (spec.shape==='weep'&&i<26)).map(q=>({
+      ...q,matrix:q.matrix.clone().scale(new THREE.Vector3(1.24,1.24,1))
+    }));
+    result.far={core:mergeColored(lobes),trunk:mergeColored(stems),fringe:mergeColored(tips)};
+    return result;
+  };
   const wood = (r0, r1, h, x, y, z, rx = 0, rz = 0) => ({ wood: true, geometry: cyl(r0, r1, h, 9), gradient: [shade(spec.trunk, -0.2), shade(spec.trunk, 0.12)], matrix: M(x, y, z, 1, 1, 1, rx, 0, rz), smooth: true });
   // A tree's wood, grown towards its foliage: roots that flare out at the ground, a trunk that leans a little and thins as it climbs, a fork, and from the
   // fork a bough to each mass of leaves, each bough with a kink in it and a twig or two. (lobes: the [x, y, z, ...] of the leaf masses; fork: its height)
@@ -157,7 +189,7 @@ function treeGeometry(spec, layered=false) {
     leaf(l1, 0.02, 0.59, 0.19, 0.17, 0.15, 0.17, 4), leaf(l2, -0.02, 0.6, -0.19, 0.17, 0.15, 0.17, 5), leaf(l0, 0.03, 0.86, 0.01, 0.17, 0.13, 0.17, 6)]);
 }
 
-export function buildTrees(scene, preset, surface, planters = [], lots = []) {
+export function buildTrees(scene, preset, surface, planters = [], lots = [], distance=null) {
   const spec = { ...preset.trees, species: { ...preset.trees.species } }, grid = surface.grid, half = scene.size / 2, random = rng(scene.buildings.length * 31 + 5);
   const potKinds = ['potted'];
   if (spec.species.potted) { const p0 = spec.species.potted, mk = (name, shape, trunk, flower, height) => { spec.species[name] = { ...p0, shape, trunk, flower, height }; potKinds.push(name); };   // (the kinds of pot: made here from the preset's one, so a preset need not list them)
@@ -165,31 +197,60 @@ export function buildTrees(scene, preset, surface, planters = [], lots = []) {
     mk('potted trough a', 'pot3', '#8a5a40', '#e85a7a', [0.95, 1.15]); mk('potted trough b', 'pot3', '#e6e2d6', '#8a6ad0', [0.95, 1.15]); mk('potted trough c', 'pot3', '#5a6b4a', '#f4f1e6', [0.95, 1.15]);
     mk('potted tree', 'pot4', '#6b5a48', '#ffffff', [0.95, 1.4]); }
   const bySpecies = Object.fromEntries(Object.keys(spec.species).map(k => [k, []]));
-  const add = (species, x, z, size = 1, maxSolid = Infinity) => {
+  const treeModels=new Map();
+  const modelFor=species=>{
+    if(!treeModels.has(species)){
+      const s=spec.species[species],detailed=preset.architecturalDetail&&s.height[1]>2.5;
+      const native=detailed&&crownGeometry(species,s);
+      treeModels.set(species,{native,geometry:native||treeGeometry(s,detailed)});
+    }
+    return treeModels.get(species);
+  };
+  const measuredWidth=(species,h,crown)=>{
+    const {geometry}=modelFor(species),bounds=new THREE.Box3();
+    for(const g of [geometry.core,geometry.fringe,geometry.trunk])if(g){g.computeBoundingBox();bounds.union(g.boundingBox);}
+    const unit=Math.max(bounds.max.x-bounds.min.x,bounds.max.z-bounds.min.z);
+    return Number.isFinite(unit)&&unit>.1?Math.max(h*.30,Math.min(h*1.8,crown/unit)):null;
+  };
+  let surveyNear=null;
+  const add = (species, x, z, size = 1, maxSolid = Infinity, draw = random, observed=false, record=null, officialClear=false) => {
+    if(surveyNear&&!species.startsWith('potted')&&species!=='shrub'&&surveyNear(x,z,observed?1.8:undefined))return false;
+    if(!observed && surface.landmarkWalk?.(x,z))return false;
     const s = spec.species[species];
-    if (!s || Math.abs(x) > half - 1 || Math.abs(z) > half - 1 || surface.railAt(x, z) || surface.parkAt?.(x, z) || scene.clear?.some(q => Math.hypot(x - q.x, z - q.z) < q.r)) return;   // none beside the railway, on a parking lot, or where a landmark keeps the ground clear
+    if (!s || surface.rideAt?.(x,z) || Math.abs(x) > half - 1 || Math.abs(z) > half - 1 || surface.railAt(x, z) || surface.parkAt?.(x, z) || scene.clear?.some(q => Math.hypot(x - q.x, z - q.z) < q.r)) return;   // none beside the railway, on a parking lot, or where a landmark keeps the ground clear
     // No tree right on a street corner, whichever rule would plant it: that is where the signal, the stop sign and the mirror stand (a trunk grew
     // through a signal pole), and the corner should be open. A corner is where two roads' edges both pass within two and a half metres.
-    if (!species.startsWith('potted') && species !== 'shrub') { let nearRoads = 0; for (const r of scene.roads) { if (r.bridge || r.kind === 'rail') continue;   /* (paths count too: a signalled corner may be where a promenade meets the road) */ const reach = (r.width || 4) / 2 + (r.sidewalk || 0) + 2.5;
+    if (!(officialClear&&record?.surveyType===TOKYO_TREES) && !species.startsWith('potted') && species !== 'shrub') { let nearRoads = 0; for (const r of scene.roads) { if (r.bridge || r.kind === 'rail') continue;   /* (paths count too: a signalled corner may be where a promenade meets the road) */ const reach = (r.width || 4) / 2 + (r.sidewalk || 0) + 2.5;
         if (r.points.some((q, k) => { if (!k) return false; const a2 = r.points[k - 1], ex = q[0] - a2[0], ez = q[1] - a2[1], t = Math.max(0, Math.min(1, ((x - a2[0]) * ex + (z - a2[1]) * ez) / (ex * ex + ez * ez || 1))); return Math.hypot(x - a2[0] - ex * t, z - a2[1] - ez * t) < reach; }) && ++nearRoads >= 2) return; } }
-    const h = (s.height[0] + random() * (s.height[1] - s.height[0])) * size, tone = 0.86 + random() * 0.24, wide = h * (0.9 + random() * 0.25);
-    bySpecies[species].push({ x, y: (species.startsWith('potted') || species === 'shrub' ? surface.heightAt(x, z) : Math.min(surface.heightAt(x, z), ...[[0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]].map(([ox, oz]) => surface.heightAt(x + ox, z + oz) + 0.1))) - 0.04, z, rot: random() * Math.PI * 2, sx: wide, sy: h, sz: wide, color: new THREE.Color(tone, tone, tone * (0.92 + random() * 0.12)) });
+    const h=record?.height??((s.height[0]+draw()*(s.height[1]-s.height[0]))*size),tone=.86+draw()*.24;
+    // Keep trunk and leaves on the same matrix. The measured diameter
+    // informs spread, but it is not the diameter of the crown.
+    const spreadHint=record?.trunk?Math.min(1.07,Math.max(.65,.51+Math.sqrt(record.trunk/h)*2.59)):1;
+    const fallbackWide=h*(.9+draw()*.25)*spreadHint;
+    // Calibrate only the documented crown spread, retaining the high-detail
+    // geometry, all existing leaf materials and the same RNG draw sequence.
+    const measured=record?.crownSpread?measuredWidth(species,h,record.crownSpread):null;
+    const wide=measured??fallbackWide;
+    bySpecies[species].push({ x, y: (species.startsWith('potted') || species === 'shrub' ? surface.heightAt(x, z) : Math.min(surface.heightAt(x, z), ...[[0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]].map(([ox, oz]) => surface.heightAt(x + ox, z + oz) + 0.1))) - 0.04, z, rot: draw() * Math.PI * 2, sx: wide, sy: h, sz: wide, color: new THREE.Color(tone, tone, tone * (0.92 + draw() * 0.12)) });
     if(preset.architecturalDetail && h>2.5){
       const t=bySpecies[species].at(-1),code=hash2(x,z);
       // The crown and wood use one transform, including during shadow passes.
       const spread=.87+(code&31)*.012,aspect=.72+((code>>>5)&31)/89;
-      t.sx*=spread;t.sz*=spread*aspect;
+      if(measured==null){t.sx*=spread;t.sz*=spread*aspect;}
       const u=((code>>>10)&31)*.002-.031,v=((code>>>15)&31)*.002-.031;
       t.up=[u,Math.sqrt(1-u*u-v*v),v];
       t.color.multiply(new THREE.Color(.84+((code>>>20)&7)*.033,.88+((code>>>23)&7)*.019,.85+((code>>>26)&7)*.044));
     }
     // Collision: the trunk for tall trees, the whole plant for shrubs and pots, a little wider for conifers because of the low branches
     const solid = { bush: [0.42, h * 0.8], pot: [0.34, h * 0.9], pot2: [0.22, h * 0.6], pot3: [0.3, h * 0.4], pot4: [0.17, h * 1.1], cone: [0.11, Infinity] }[s.shape] || [0.036, Infinity];
-    const trunk = surface.solids.as('tree').circle(x, z, Math.min(maxSolid, Math.max(0.16, solid[0] * wide)), solid[1]);
-    (surface.treeList || (surface.treeList = [])).push({ x, z, height: h, crown: wide, kind: species, solid: trunk.id });   /* for the export: shade and wind need the crown, not the trunk */
+    const radius=record?.trunk?Math.max(.09,record.trunk*.5):Math.max(.16,solid[0]*wide);
+    const trunk=surface.solids.as('tree').circle(x,z,Math.min(maxSolid,radius),solid[1]);
+    (surface.treeList || (surface.treeList = [])).push({ x, z, height: h, crown: wide, kind: species, solid: trunk.id, ...(record?{survey:record}:{}) });   /* for the export: shade and wind need the crown, not the trunk */
+    return true;
   };
   const areaName = { [C.GRASS]: 'grass', [C.WOOD]: 'wood', [C.CEMETERY]: 'cemetery', [C.LOT]: 'lot', [C.PLAY]: 'play' };
   const roomy = (x, z, r) => [[r, 0], [-r, 0], [0, r], [0, -r]].every(([dx, dz]) => { const v = grid.at(x + dx, z + dz); return v !== C.BUILDING && v !== C.WATER && !isRoad(v); });
+  surveyNear=plantSurvey(scene,surface,spec,add);
   // 1) scattered over green areas, woods and empty lots
   const cell = 3;
   for (let z = -half + cell / 2; z < half; z += cell) for (let x = -half + cell / 2; x < half; x += cell) {
@@ -202,6 +263,9 @@ export function buildTrees(scene, preset, surface, planters = [], lots = []) {
     if (name === 'lot' && ![4, 8].some(r => [0, 1, 2, 3, 4, 5, 6, 7].some(k => grid.at(px + Math.cos(k * Math.PI / 4) * r, pz + Math.sin(k * Math.PI / 4) * r) === C.BUILDING))) continue;
     add(spec.mix[name][Math.floor(random() * spec.mix[name].length)], px, pz);
   }
+  if (preset.architecturalDetail) surface.inferredCanopyCount = fillCanopy(scene, surface, spec, add);
+  if(surface.parkGarden) surface.parkPlantCount=plantPark(surface,spec,add);
+  if(surface.bank) surface.inferredBankPlants=addBankPlants(scene,surface,spec,add);
   // 2) street trees (on the sidewalk)
   for (const road of scene.roads) {
     // A street tree stands in the strip along the kerb, in line with the poles and lamps (0.5 m in), so that the rest of the pavement is left clear to
@@ -238,10 +302,11 @@ export function buildTrees(scene, preset, surface, planters = [], lots = []) {
   }
   // 4) trees on the map, trees added by hand, pots by the eaves
   for (const [x,z] of scene.aerialTrees || []) {
-    if(areaName[grid.at(x,z)]==='lot' && roomy(x,z,1.6) && !surface.deck.at(x,z)) add('broadleaf',x,z,.82);
+    if(areaName[grid.at(x,z)]==='lot' && roomy(x,z,1.6) && !surface.deck.at(x,z)) add('broadleaf',x,z,.82,Infinity,random,true);
   }
-  for (const [x, z] of scene.trees || []) add('broadleaf', x, z);
-  for (const p of scene.extras?.props || []) if (p.type === 'tree') add(p.species || 'broadleaf', p.x, p.z, p.scale || 1);
+  for (const [x, z] of scene.trees || []) add('broadleaf', x, z,1,Infinity,random,true);
+  for (const p of scene.extras?.props || []) if (p.type === 'tree') add(p.species || 'broadleaf', p.x, p.z, p.scale || 1,Infinity,random,true);
+  surface.gardenCourt?.plant(spec,add);
   const potted = spec.species.potted ? 'potted' : 'shrub';
   for (const [x, z, size = 1] of planters) { const v = grid.at(x, z); if (v >= C.ALLEY && v <= C.ARTERIAL) continue; if (potted !== 'potted') { add(potted, x, z, 0.55 * size); continue; } const hk = hash2(Math.round(x * 7) + 11, Math.round(z * 7) - 5) % 20, kind = hk < 5 ? 'potted' : hk < 14 ? potKinds[1 + (hk - 5) % 6] : hk < 17 ? potKinds[4 + hk % 3] : 'potted tree'; add(kind, x, z, (kind === 'potted' ? 0.62 + (hk % 3) * 0.1 : 1) * size); }   // (the terracotta tub was drawn nearly a metre across at every door; it is now one pot among several, and smaller)   // (size: the pots at a shop front are of all sizes)   // no pots on the carriageway
 
@@ -315,15 +380,61 @@ export function buildTrees(scene, preset, surface, planters = [], lots = []) {
       }
     }
   }
+  plantStreetTrees(scene,surface,spec,add);
+  // Independent seed: never perturb the mapped or procedural street trees.
+  if(surface.restAreas)surface.restAreas=surface.restAreas.filter(({x,z,dx,dz,rank,low,side,green})=>{
+    for(let i=-2;i<=2;i+=.5)if(surface.solids.hit(x+dx*i,z+dz*i,null,1.04))return false;
+    const draw=rng(rank);
+    if(green)for(const u of [-4,-3.18,2.18,3,3.86]){
+      const v=side*(3.3+draw()*1.3),px=x+dx*u-dz*v,pz=z+dz*u+dx*v;
+      if(!surface.solids.hit(px,pz,null,.8))add('shrub',px,pz,.57+.54*draw(),.34,draw);
+    }
+    if(!low)add('broadleaf',x,z,.76,.29,draw);
+    for(const u of low?[-1.58,-.79,0,.79,1.58]:[-1.58,-.83,.83,1.58]){
+      const n=bySpecies.shrub?.length;
+      add('shrub',x+dx*u,z+dz*u,.48+draw()*.27,.27,draw);
+      if(bySpecies.shrub?.length>n)bySpecies.shrub[n].y+=.26;
+    }
+    return true;
+  });
+  // Group shade trees away from the path. Keep the rest of the
+  // lawn walkable, and share the existing instanced meshes and LOD.
+  if(spec.species.broadleaf && spec.species.shrub && surface.plantingPlots){
+    const roots=[],budget=Math.min(55,Math.ceil(scene.size/9));
+    for(const p of surface.plantingPlots){
+      const draw=rng(p.seed),n=p.ring.length/2;
+      for(let j=4;j<n-3&&roots.length<budget;j+=10+Math.floor(draw()*8)){
+        const [a,b]=p.ring[j],[u,v]=p.ring[2*n-1-j];
+        const t=.38+.39*draw(),x=a+(u-a)*t,z=b+(v-b)*t;
+        if(roots.some(q=>(x-q.x)**2+(z-q.z)**2<69))continue;
+        const clear=(px,pz,r)=>grid.at(px,pz)===C.LOT && !surface.hardAt?.(px,pz)&&
+          !surface.wet.at(px,pz)&&!surface.deck.at(px,pz)&&!surface.cycleAt?.(px,pz)&&
+          !surface.underViaduct?.(px,pz)&&!surface.solids.hit(px,pz,null,r)&&
+          roomy(px,pz,r)&&pointInPolygon(px,pz,[p.ring]);
+        if(!clear(x,z,2.4))continue;
+        const count=surface.treeList?.length||0;
+        add('broadleaf',x,z,.79+draw()*.4,.27,draw);
+        if(!(surface.treeList?.length>count))continue;
+        roots.push({x,z});
+        const start=draw()*6.28;
+        for(let k=0;k<4;k++){
+          const phi=start+k*.55,r=1.3+draw()*.9;
+          const px=x+r*Math.cos(phi),pz=z+r*Math.sin(phi);
+          if(clear(px,pz,.65))add('shrub',px,pz,.52+.44*draw(),.32,draw);
+        }
+      }
+    }
+    surface.inferredPlots.shadeTrees=roots.length;
+  }
   const group = new THREE.Group(); group.name = 'Trees';
   const material = addSway(new THREE.MeshStandardMaterial({ vertexColors: true, map: foliageTexture(), roughness: 1 }), { strength: 0.034, flutter: 0.007 });
-  const barkMaterial = addSway(new THREE.MeshStandardMaterial({ vertexColors: true, map: barkTexture(), roughness: 1 }), { strength: 0.034, flutter: 0.007 });
-  const cardMaterial = addSway(new THREE.MeshStandardMaterial({ vertexColors: true, map: preset.architecturalDetail ? sprigAtlas() : leafCardTexture(), alphaTest: preset.architecturalDetail ? .36 : .45, side: THREE.DoubleSide, roughness: 1 }), { strength: 0.034, flutter: 0.022 });
+  const barkMaterial = addSway(new THREE.MeshStandardMaterial({ vertexColors: true, map: barkTexture(23,preset.architecturalDetail), roughness: 1 }), { strength: 0.034, flutter: 0.007 });
+  const cardMaterial = addSway(new THREE.MeshStandardMaterial({ vertexColors: true, map: preset.architecturalDetail ? sprigAtlas() : leafCardTexture(), alphaTest: preset.architecturalDetail ? .265 : .45, side: THREE.DoubleSide, roughness: 1 }), { strength: 0.034, flutter: 0.022 });
   let count = 0;
   { const under = []; for (const [species, items] of Object.entries(bySpecies)) { const sp = spec.species[species], small = sp.shape.startsWith('pot') || sp.shape === 'bush';
       for (const t of items) { const r = small ? 0.62 * t.sx : Math.min(2.4, 0.6 + 0.2 * t.sx); const hx = (surface.heightAt(t.x + r, t.z) - surface.heightAt(t.x - r, t.z)) / (2 * r), hz = (surface.heightAt(t.x, t.z + r) - surface.heightAt(t.x, t.z - r)) / (2 * r), n = Math.hypot(hx, hz, 1);
-        under.push({ x: t.x, y: surface.heightAt(t.x, t.z), z: t.z, rx: r, up: [-hx / n, 1 / n, -hz / n] }); } }   // the soft shadow lies on the slope (level, it stood out of a hillside as a black ellipse)
-    if (under.length) group.add(contactShadows(under, 'Contact shadows (plants)')); }
+        under.push({ x: t.x, y: surface.heightAt(t.x, t.z), z: t.z, rx: r, rot: preset.architecturalDetail ? t.rot : 0, up: [-hx / n, 1 / n, -hz / n] }); } }   // the soft shadow lies on the slope (level, it stood out of a hillside as a black ellipse)
+    if (under.length) group.add(contactShadows(under, 'Contact shadows (plants)', preset.architecturalDetail)); }
   if(preset.architecturalDetail) {
     // Use the directional irradiance after shadow sampling. A leaf facing
     // away from the sun can transmit light even when Lambert diffuse is zero.
@@ -332,7 +443,7 @@ export function buildTrees(scene, preset, surface, planters = [], lots = []) {
       '$1leafSun += directLight.color * (.055 + .32 * max(0.,-dot(normal,directLight.direction))) * (.43 + .57 * pow(max(0.,dot(-geometryViewDir,directLight.direction)),3.));\n$2'
     );
     const sway=cardMaterial.onBeforeCompile, key=cardMaterial.customProgramCacheKey;
-    cardMaterial.customProgramCacheKey=()=>key()+'-leaf-sun3';
+    cardMaterial.customProgramCacheKey=()=>key()+'-leaf-sun4';
     cardMaterial.onBeforeCompile=shader=>{
       sway(shader);
       shader.vertexShader='varying vec2 treeVariation;\n'+shader.vertexShader.replace('#include <project_vertex>',`
@@ -350,42 +461,67 @@ export function buildTrees(scene, preset, surface, planters = [], lots = []) {
           outgoingLight*=mix(vec3(.85,.94,1.01),vec3(1.14,1.05,.91),tip);
           vec3 leafTint=mix(vec3(.94,.99,1.07),vec3(1.23,1.,.79),treeVariation.y);
           outgoingLight+=reflectedLight.indirectDiffuse*vec3(.46,.53,.49);
-          outgoingLight+=diffuseColor.rgb*leafSun*vec3(1.42,1.09,.47)*(.43+.57*outer);
+          // Preserve the shadowed irradiance. Thin edges transmit more
+          // light in backlit sprays; fade the effect before atlas mips merge.
+          float thinLeaf=1.-smoothstep(.32,.94,diffuseColor.a);
+          float leafNear=1.-smoothstep(12.,38.,length(vViewPosition));
+          float leafThrough=1.+leafNear*outer*(.48*thinLeaf-.065);
+          outgoingLight+=diffuseColor.rgb*leafSun*vec3(1.42,1.09,.47)*(.43+.57*outer)*leafThrough;
           outgoingLight*=leafTint*(.75+.32*outer);
           #include <opaque_fragment>`);
     };
   }
   for (const [species, items] of Object.entries(bySpecies)) if (items.length) {
-    const { core, trunk, fringe } = treeGeometry(spec.species[species],preset.architecturalDetail && spec.species[species].height[1]>2.5);
-    // pots and shrubs are small: split by area and drawn only within 110 m. Trees are always drawn.
-    const small = spec.species[species].shape.startsWith('pot') || spec.species[species].shape === 'bush', place = (g, m, name) => small ? group.add(...instancedByArea(g, m, items, name, 110)) :
-      preset.architecturalDetail && items.length*g.attributes.position.count>96000 ?
-        group.add(...instancedByArea(g,m,items,name,null,110)) : group.add(instanced(g,m,items,name));
-    if (core) place(core, material, 'Tree ' + species);
-    if (trunk) place(trunk, barkMaterial, 'Trunk ' + species);
+    const speciesSpec=spec.species[species];
+    const small = speciesSpec.shape.startsWith('pot') || speciesSpec.shape === 'bush';
+    const detailed=preset.architecturalDetail && speciesSpec.height[1]>2.5;
+    const {native,geometry}=modelFor(species);
+    const {core,trunk,fringe,far}=geometry;
+    let depth;
     if(fringe && preset.architecturalDetail){
-      // Each non-indexed plane contributes two triangles. Vary the spray
-      // without another material, draw call or wind animation.
-      const uv=fringe.attributes.uv;
-      for(let i=0;i<uv.count;i++){
-        const tile=Math.floor(i/6)%4;
-        uv.setXY(i,(uv.getX(i)+(tile%2))*.5,(uv.getY(i)+(tile>>1))*.5);
+      if(!native?.atlas)for(const g of [fringe,far?.fringe])if(g){
+        const uv=g.attributes.uv;
+        for(let i=0;i<uv.count;i++){
+          const tile=Math.floor(i/6)%4;
+          uv.setXY(i,(uv.getX(i)+tile)*.25,uv.getY(i)*.25);
+        }
       }
+      depth=addSway(new THREE.MeshDepthMaterial({
+        depthPacking:THREE.RGBADepthPacking, map:cardMaterial.map,
+        alphaTest:cardMaterial.alphaTest, side:THREE.DoubleSide
+      }),{strength:.034,flutter:.022});
     }
-    if (fringe) {
-      const start=group.children.length;
-      place(fringe, cardMaterial, 'Leaves ' + species);
-      if(preset.architecturalDetail){
-        // Match the main pass wind so sun flecks follow moving branches.
-        const depth=addSway(new THREE.MeshDepthMaterial({
-          depthPacking:THREE.RGBADepthPacking, map:cardMaterial.map,
-          alphaTest:cardMaterial.alphaTest, side:THREE.DoubleSide
-        }),{strength:.034,flutter:.022});
-        for(let i=start;i<group.children.length;i++) group.children[i].customDepthMaterial=depth;
+    const parts=[[core,material,'Tree ',far?.core],[trunk,barkMaterial,'Trunk ',far?.trunk],[fringe,cardMaterial,'Leaves ',far?.fringe]].filter(q=>q[0]);
+    if (distance && far && !small) {
+      const bins=new Map();
+      for(const t of items){
+        const id=Math.floor(t.x/96)+','+Math.floor(t.z/96);
+        if(!bins.has(id))bins.set(id,[]);
+        bins.get(id).push(t);
+      }
+      for(const list of bins.values()){
+        const band=[];
+        for (const [g,m,name,low] of parts) {
+          const mesh=instanced(g,m,list,name+species);
+          if (g===fringe && depth) mesh.customDepthMaterial=depth;
+          mesh.computeBoundingSphere();mesh.boundingSphere.radius+=1.2;
+          mesh.frustumCulled=true;
+          group.add(mesh);band.push([mesh,low]);
+        }
+        distance.add(list,band);
+      }
+    } else for(const [g,m,name] of parts) {
+      const meshes=small?instancedByArea(g,m,items,name+species,110):
+        preset.architecturalDetail && items.length*g.attributes.position.count>96000 ?
+          instancedByArea(g,m,items,name+species,null,110):[instanced(g,m,items,name+species)];
+      for(const mesh of meshes){
+        if(g===fringe && depth)mesh.customDepthMaterial=depth;
+        group.add(mesh);
       }
     }
     count += items.length;
   }
+  distance?.prepare(group);
   group.userData.count = count;
   return group;
 }
@@ -760,7 +896,9 @@ export function buildLotEdges(scene, preset, surface, lots = []) {
         let lot = null;
         if (Math.abs(px) < half && Math.abs(pz) < half && grid.at(px, pz) === C.LOT && grid.at(px + nx * 1.6, pz + nz * 1.6) === C.LOT && grid.at(px - nx * 0.4, pz - nz * 0.4) !== C.BUILDING
           && !surface.deck.at(px, pz) && !junctions.near(x, z, 2.5) && !railLines.some(pts => distToPolyline(px, pz, pts) < 5.5) && !surface.parkAt?.(px + nx * 1.2, pz + nz * 1.2) && !surface.parkAt?.(px, pz)) {      // no wall across the mouth of a parking lot
-          lot = nearest(px, pz);
+          // Reserve the boarding area before creating either wall or collider.
+          if(!surface.stationSquare || !surface.transit?.bays?.some(p=>Math.abs(px-p.x)<5.4 &&
+            Math.hypot(px-p.x,pz-p.z)<5.4))lot = nearest(px, pz);
           // Leave the path to a recessed entrance open even if the house sits
           // several metres behind its front fence.
           if (lot?.recessed && lot.front) {
@@ -840,7 +978,7 @@ export function buildShore(scene, preset, surface) {
   const group = new THREE.Group(); group.name = 'Shore';
   const grid = surface.grid, half = scene.size / 2 - 2, rocks = [], reeds = [], random = rng(scene.water.length * 53 + 7);
   const land = (x, z) => Math.abs(x) < half && Math.abs(z) < half && !surface.wet.at(x, z) && !isRoad(grid.at(x, z)) && grid.at(x, z) !== C.BUILDING && grid.at(x, z) !== C.WATER && !surface.deck.at(x, z);
-  const lines = [...scene.water.flatMap(w => w.rings.map(r => [...r, r[0]])), ...scene.streams.flatMap(s => [-1, 1].map(side => walkPolyline(s.points, 1.5).map(([x, z, dx, dz]) => [x - dz * side * s.width / 2, z + dx * side * s.width / 2])))];
+  const lines = [...scene.water.filter(w=>!Number.isFinite(surface.formalPools?.get(w)?.level)).flatMap(w => w.rings.map(r => [...r, r[0]])), ...scene.streams.flatMap(s => [-1, 1].map(side => walkPolyline(s.points, 1.5).map(([x, z, dx, dz]) => [x - dz * side * s.width / 2, z + dx * side * s.width / 2])))];
   // Where the bank stands above the water it becomes a stone revetment with a waterside terrace, and here and there stone steps down to the water
   const batch = new Batch(), wallKey = 'wall', capKey = 'cap', ledgeKey = 'ledge';
   let walls = 0, stairs = 0;
@@ -905,7 +1043,7 @@ export function buildShore(scene, preset, surface) {
       }
     }
     } flush(); }
-  if (walls) addAll(group, batch.meshes(key => new THREE.MeshStandardMaterial(key === 'cap' ? { color: '#c9c5ba', roughness: 0.9 } : { map: stoneTexture(key === 'ledge' ? '#bdb8ab' : '#a9a498'), roughness: 0.95 })));
+  if (walls) addAll(group, batch.meshes(key => new THREE.MeshStandardMaterial(key === 'cap' ? { color: '#c9c5ba', roughness: 0.9 } : { map: stoneTexture(key === 'ledge' ? '#bdb8ab' : '#a9a498', 31, preset.architecturalDetail), roughness: 0.95 })));
   if (rocks.length) {
     const g = new THREE.IcosahedronGeometry(1, 1), p = g.getAttribute('position');
     for (let i = 0; i < p.count; i++) { const k = 1 + 0.22 * Math.sin(p.getX(i) * 5.1 + p.getY(i) * 3.3) * Math.cos(p.getZ(i) * 4.2); p.setXYZ(i, p.getX(i) * k, p.getY(i) * k, p.getZ(i) * k); }
@@ -916,7 +1054,7 @@ export function buildShore(scene, preset, surface) {
   // thickest along its edges and in its corners where nobody walks, with the middle left bare. (Placed by a fixed pattern, not by the random
   // stream, so nothing else in the town moves.)
   { const weeds = [], hsh = (i, j, k) => { const v = Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5453; return v - Math.floor(v); }, half2 = scene.size / 2, step = 2;
-    const lot = (x, z) => surface.classAt(x, z) === C.LOT && !surface.hardAt?.(x,z) && !surface.parkAt?.(x,z) && !surface.forecourtAt?.(x,z) && !surface.cycleAt?.(x,z) && !surface.wet.at(x, z) && !surface.deck.at(x, z) && !surface.underViaduct(x, z);
+    const lot = (x, z) => surface.classAt(x, z) === C.LOT && !surface.parkGarden?.inside(x,z) && !surface.rideAt?.(x,z) && !surface.hardAt?.(x,z) && !surface.parkAt?.(x,z) && !surface.forecourtAt?.(x,z) && !surface.cycleAt?.(x,z) && !surface.wet.at(x, z) && !surface.deck.at(x, z) && !surface.underViaduct(x, z);
     for (let j = 0, z = -half2 + 1; z < half2 - 1; z += step, j++) for (let i = 0, x = -half2 + 1; x < half2 - 1; x += step, i++) {
       const px = x + (hsh(i, j, 1) - 0.5) * step, pz = z + (hsh(i, j, 2) - 0.5) * step; if (!lot(px, pz)||surface.stationSquare?.maintained(px,pz)) continue;
       // how open the ground is here: free for 4.5 m all round means the middle of a lot; an edge has something within 2.2 m on one side
@@ -927,17 +1065,65 @@ export function buildShore(scene, preset, surface) {
       const k = 1 + (hsh(i, j, 4) < 0.35 ? 1 : 0), tone = 0.8 + hsh(i, j, 5) * 0.35, dry = hsh(i, j, 6) < 0.3;
       for (let q = 0; q < k; q++) { const wx = px + (hsh(i, j, 10 + q) - 0.5) * 0.9, wz = pz + (hsh(i, j, 20 + q) - 0.5) * 0.9, h = 0.35 + hsh(i, j, 30 + q) * (edge ? 0.75 : 0.45);
         if(surface.hardAt&&!lot(wx,wz))continue;
-        weeds.push({ x: wx, y: surface.heightAt(wx, wz) - 0.03, z: wz, rot: hsh(i, j, 40 + q) * 6.28, sx: 0.62, sy: h, sz: 0.62, color: dry ? new THREE.Color(0.66 * tone, 0.62 * tone, 0.36 * tone) : new THREE.Color(0.42 * tone, 0.6 * tone, 0.27 * tone) }); } }
-    if (weeds.length) for (const m of instancedByArea(tuftGeometry(), addSway(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide }), { strength: 0.1, unit: 1, flutter: 0.015 }), weeds, 'Lot weeds', 95)) { m.castShadow = false; group.add(m); }
+        weeds.push({ x: wx, y: surface.heightAt(wx, wz) - 0.03, z: wz, rot: hsh(i, j, 40 + q) * 6.28, sx: 0.68, sy: h*.62, sz: 0.68, color: dry ? new THREE.Color(0.66 * tone, 0.62 * tone, 0.36 * tone) : new THREE.Color(0.42 * tone, 0.6 * tone, 0.27 * tone) }); } }
+    // Short tufts on the grass side of mapped paths only. No colliders,
+    // tree RNG changes or new material. Keep open sections between clumps.
+    let verge=0;
+    const lawn=(x,z)=>surface.classAt(x,z)===C.GRASS && !surface.hardAt?.(x,z) &&
+      !surface.deck.at(x,z) && !surface.wet.at(x,z) && !surface.underViaduct(x,z) &&
+      !surface.forecourtAt?.(x,z) && !surface.stationSquare?.maintained(x,z);
+    for(let j=0,z=1-half2;z<half2-1 && verge<320;j++,z+=2)
+      for(let i=0,x=1-half2;x<half2-1 && verge<320;i++,x+=2){
+        if(hsh(i,j,85)>.52 || !lawn(x,z))continue;
+        for(const [u,v] of [[1,0],[0,1],[-1,0],[0,-1]]){
+          const c=surface.classAt(x+1.6*u,z+1.6*v);
+          if(c!==C.FOOTPATH && c!==C.PROMENADE && c!==C.SIDEWALK)continue;
+          for(let m=-1;m<=1 && verge<320;m++){
+            const t=m*.32, shift=hsh(i,j,88+m)*.38;
+            const a=x+t*v+shift*u,b=z-t*u+shift*v;
+            if(!lawn(a,b)||!lawn(a+.32*u,b+.32*v)||surface.solids.hit(a,b,null,.25))continue;
+            weeds.push({x:a,z:b,y:surface.heightAt(a,b)-.012,rot:hsh(i,j,95+m)*6.28,
+              sx:.36,sz:.36,sy:.09+.12*hsh(i,j,101+m),color:new THREE.Color(.29,.46,.15)});
+            verge++;
+          }
+          break;
+        }
+      }
+    group.userData.pathTufts=verge;
+    // Intermittent low grasses inside the inferred lawn, never the paved
+    // access strip. Keep the placement independent of tree generation.
+    const startBeds=weeds.length;
+    if(preset.architecturalDetail)for(const plot of surface.plantingPlots||[]){
+      const ring=plot.ring,n=ring.length/2;
+      for(let j=2;j<n-2 && weeds.length-startBeds<160;j++){
+        if(hsh(plot.seed,Math.floor(j/3),135)>.36)continue;
+        const [x,z]=ring[j],[a,b]=ring[2*n-1-j],len=Math.hypot(a-x,b-z);
+        if(len<2)continue;
+        const dx=(a-x)/len,dz=(b-z)/len;
+        for(let k=0;k<3;k++){
+          const d=.55+.46*hsh(j,k,136),t=(k-1)*.26;
+          const u=x+dx*d-dz*t,v=z+dz*d+dx*t;
+          if(weeds.length-startBeds>=160 || surface.classAt(u,v)!==C.LOT ||
+            !pointInPolygon(u,v,[ring])||surface.hardAt?.(u,v)||surface.wet.at(u,v)||
+            surface.deck.at(u,v)||surface.underViaduct(u,v)||surface.cycleAt?.(u,v)||
+            surface.solids.hit(u,v,null,.36)||surface.restAreas?.some(r=>(r.x-u)**2+(r.z-v)**2<21))continue;
+          const tone=.8+.25*hsh(plot.seed,j,138);
+          weeds.push({x:u,z:v,y:surface.heightAt(u,v)-.012,rot:hsh(j,k,137)*6.28,
+            sx:.46,sz:.46,sy:.14+.16*hsh(j,k,139),color:new THREE.Color(.38*tone,.54*tone,.19*tone)});
+        }
+      }
+    }
+    group.userData.bedTufts=weeds.length-startBeds;
+    if (weeds.length) for (const m of instancedByArea(tuftGeometry(), addSway(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide }), { strength: 0.1, unit: 1, flutter: 0.015, blade:true }), weeds, 'Lot weeds', 95)) { m.castShadow = false; group.add(m); }
     group.userData.lotWeeds = weeds.length; }
-  if (reeds.length) { const m = instanced(tuftGeometry(), addSway(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide }), { strength: 0.12, unit: 1, flutter: 0.015 }), reeds, 'Reeds'); m.castShadow = false; group.add(m); }
+  if (reeds.length) { const m = instanced(tuftGeometry(), addSway(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide }), { strength: 0.12, unit: 1, flutter: 0.015, blade:true }), reeds, 'Reeds'); m.castShadow = false; group.add(m); }
   group.userData.count = rocks.length + reeds.length; group.userData.stairs = stairs;
   return group;
 }
 
 export function buildProps(scene, preset, surface, buildings = {}) {
   let { vending = [], torii = [], bikes = [] } = buildings;
-  const P = preset.props, grid = surface.grid, half = scene.size / 2, random = rng(scene.roads.length * 17 + 3);
+  const P = streetProps(scene,preset), grid = surface.grid, half = scene.size / 2, random = rng(scene.roads.length * 17 + 3);
   const group = new THREE.Group(); group.name = 'Props';
   const flat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide });
   const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.1, side: THREE.DoubleSide });
@@ -982,13 +1168,26 @@ export function buildProps(scene, preset, surface, buildings = {}) {
       // (including the shadow and mirror cameras), without a distance limit.
       const blocks=instancedByArea(geometry,material,items,name,null,104);
       group.add(...blocks);
-    } else group.add(instanced(geometry, material, items, name));
+    } else {
+      const mesh=instanced(geometry,material,items,name);
+      // These fixtures are placed once. Leave animated signal lenses and
+      // moving vehicles on their own paths. Three tests this sphere separately
+      // against every mirror, shadow and main camera, without a range cut.
+      if(preset.architecturalDetail){
+        mesh.computeBoundingSphere();
+        mesh.boundingSphere.radius+=1.2;
+        mesh.frustumCulled=true;
+        mesh.staticBlock=true;
+      }
+      group.add(mesh);
+    }
   };
 
   const solids = surface.solids, sin = Math.sin, cos = Math.cos;
   const square=surface.stationSquare;
-  if(square){
-    const {beds,buses,walks}=square;
+  if(square||surface.restAreas?.length){
+    const {buses=[],walks=[]}=square||{};
+    const beds=[...(square?.beds||[]),...(surface.restAreas||[])];
     surface.plazaStats={beds:beds.length,buses:buses.length,walks:walks.length};
     if(beds.length){
       const parts=[], slab=(x,y,z,w,h,d,color)=>parts.push({geometry:box(w,h,d),color,matrix:M(x,y,z)});
@@ -1069,7 +1268,20 @@ export function buildProps(scene, preset, surface, buildings = {}) {
   }
 
   // utility poles and wires
-  const poles = [], wire = [];
+  const poles = [], wire = [], park = surface.parkContext || parkContext(scene.osm,scene.parkPolygons,scene.pois);
+  const equipment=streetEquipment(), lamps=[];
+  group.userData.equipment=equipment.counts;
+  const seenEquipment=new Set();
+  for(const {kind,x,z,id,layer} of scene.osm?.equipment||[]){
+    if(!Object.hasOwn(equipment.counts.mapped,kind)||!Number.isFinite(x)||!Number.isFinite(z)||
+       Math.max(Math.abs(x),Math.abs(z))>=surface.half-1||seenEquipment.has(kind+':'+id))continue;
+    seenEquipment.add(kind+':'+id);
+    equipment.counts.mapped[kind]++;
+    if(layer || !(kind==='power'?P.utilityPole:kind==='lamp'&&P.streetLamp) ||
+       surface.landmarkWalk?.(x,z)||!ok(x,z))continue;
+    equipment.place(kind,x,z,true);
+    (kind==='power'?poles:lamps).push({x,z,y:ground(x,z),rot:0});
+  }
   for (const road of scene.roads) {
     if (!P.utilityPole || !P.utilityPole.roads.includes(road.kind)) continue;
     let prev = null;
@@ -1078,10 +1290,15 @@ export function buildProps(scene, preset, surface, buildings = {}) {
       const spot = roadside(x, z, dx, dz, road, side);
       if (!spot) { prev = null; continue; }
       const [px, pz] = spot;
-      if(road.busOnly||surface.transit?.exclude(px,pz)){prev=null;continue;}
-      if(prev&&surface.transit?.exclude((px+prev[0])/2,(pz+prev[2])/2))prev=null;
+      if(road.busOnly||park.exclude(px,pz)||surface.transit?.exclude(px,pz)){prev=null;continue;}
+      if(prev && (park.exclude((px+prev[0])/2,(pz+prev[2])/2) || surface.transit?.exclude((px+prev[0])/2,(pz+prev[2])/2)))prev=null;
       if (scene.quiet?.some(q => Math.hypot(px - q.x, pz - q.z) < q.r)) { prev = null; continue; }   // no poles and wires in the grounds of a landmark
       const y = ground(px, pz);
+      // Consume the same seeded service-drop choice even if a duplicate
+      // is removed, so subsequent streets and props retain their positions.
+      let best = null; for (const b of scene.buildings) { const [bx, bz] = b.rings[0][0]; if (Math.abs(bx - px) > 16 || Math.abs(bz - pz) > 16) continue; for (const [vx, vz] of b.rings[0]) { const d = Math.hypot(vx - px, vz - pz); if (d > 3 && d < 14 && (!best || d < best[0])) best = [d, vx, vz, b]; } }
+      const serviceDrop=best && random()<0.8;
+      if(!equipment.place('power',px,pz)){prev=null;continue;}
       poles.push({ lane: road.kind==='lane'||road.kind==='alley', x: px, y, z: pz, rot: Math.atan2(dx, dz) + (side > 0 ? Math.PI / 2 : -Math.PI / 2) });
       // Wires hang in a curve between poles: three high-voltage lines on top, low-voltage lines under them, and thicker communication cables lowest (they sag most)
       if (prev) for (const [h, off, sag] of [[8.7, 0.8, 0.35], [8.7, 0.3, 0.35], [8.7, -0.8, 0.35], [7.78, 0.55, 0.45], [7.78, -0.55, 0.45], [7.5, 0.1, 0.5], [6.34, 0.42, 0.75], [6.3, 0.38, 0.8], [6.05, 0.4, 0.9]]) {
@@ -1090,8 +1307,8 @@ export function buildProps(scene, preset, surface, buildings = {}) {
         for (let k = 1; k <= 8; k++) { const t = k / 8, nx = prev[0] + (px - prev[0]) * t + ox, nz = prev[2] + (pz - prev[2]) * t + oz, ny = prev[1] + (y - prev[1]) * t + h - dip * 4 * t * (1 - t); wire.push(lx, ly, lz, nx, ny, nz); lx = nx; ly = ny; lz = nz; }
       }
       // A service drop from the pole to the eaves of a nearby building
-      { let best = null; for (const b of scene.buildings) { const [bx, bz] = b.rings[0][0]; if (Math.abs(bx - px) > 16 || Math.abs(bz - pz) > 16) continue; for (const [vx, vz] of b.rings[0]) { const d = Math.hypot(vx - px, vz - pz); if (d > 3 && d < 14 && (!best || d < best[0])) best = [d, vx, vz, b]; } }
-        if (best && random() < 0.8) { const by = ground(best[1], best[2]) + Math.min(Math.max(2.6, (best[3].height || 6) - 0.4), 5.6), hy = y + 7.5; let lx = px, ly = hy, lz = pz;
+      {
+        if (serviceDrop) { const by = ground(best[1], best[2]) + Math.min(Math.max(2.6, (best[3].height || 6) - 0.4), 5.6), hy = y + 7.5; let lx = px, ly = hy, lz = pz;
           for (let k = 1; k <= 6; k++) { const t = k / 6, nx = px + (best[1] - px) * t, nz = pz + (best[2] - pz) * t, ny = hy + (by - hy) * t - 0.35 * 4 * t * (1 - t); wire.push(lx, ly, lz, nx, ny, nz); lx = nx; ly = ny; lz = nz; } } }
       prev = [px, y, pz];
     }
@@ -1105,7 +1322,6 @@ export function buildProps(scene, preset, surface, buildings = {}) {
     group.add(lines);
   }
   // street lamps
-  const lamps = [];
   for (const road of scene.roads) {
     if (!P.streetLamp || !P.streetLamp.roads.includes(road.kind)) continue;
     let n = 0;
@@ -1113,7 +1329,7 @@ export function buildProps(scene, preset, surface, buildings = {}) {
       const side = n++ % 2 ? 1 : -1, spot = roadside(x, z, dx, dz, road, side);
       if (!spot) continue;
       const [px, pz] = spot;
-      if (ok(px, pz)) lamps.push({ x: px, y: ground(px, pz), z: pz, rot: Math.atan2(dx, dz) + (side > 0 ? -Math.PI / 2 : Math.PI / 2) });
+      if (!surface.landmarkWalk?.(px,pz) && ok(px, pz) && equipment.place('lamp',px,pz)) lamps.push({ x: px, y: ground(px, pz), z: pz, rot: Math.atan2(dx, dz) + (side > 0 ? -Math.PI / 2 : Math.PI / 2) });
     }
   }
   put('Street lamps', streetLamp(), lamps);
@@ -1285,7 +1501,7 @@ export function buildProps(scene, preset, surface, buildings = {}) {
   { const lamps = [];
     for (const lot of buildings.lots || []) { const f = lot.front; if (lot.kind !== 'shop' || !f || (lot.seed >>> 4) % 3) continue;
       const x = f.x - f.dx * (f.len / 2 - 0.25) + f.nx * 0.85, z = f.z - f.dz * (f.len / 2 - 0.25) + f.nz * 0.85;
-      if (ok(x, z) && !lamps.some(l => Math.hypot(l.x - x, l.z - z) < 9)) lamps.push({ x, y: ground(x, z), z, rot: Math.atan2(-f.dz, f.dx), seed: lot.seed, nx: f.nx, nz: f.nz }); }
+      if (!surface.landmarkWalk?.(x,z) && ok(x, z) && !lamps.some(l => Math.hypot(l.x - x, l.z - z) < 9)) lamps.push({ x, y: ground(x, z), z, rot: Math.atan2(-f.dz, f.dx), seed: lot.seed, nx: f.nx, nz: f.nz }); }
     const paint = '#2f4a3d', dark = '#22362c', glass = '#fff4d6', parts = [
       { geometry: cyl(0.12, 0.15, 0.06, 12), color: dark, matrix: M(0, 0.03, 0) }, { geometry: cyl(0.085, 0.1, 0.9, 12), color: paint, matrix: M(0, 0.5, 0), smooth: true }, { geometry: cyl(0.1, 0.1, 0.05, 12), color: dark, matrix: M(0, 0.96, 0) }, { geometry: cyl(0.095, 0.095, 0.04, 12), color: dark, matrix: M(0, 0.3, 0) },
       { geometry: cyl(0.045, 0.065, 3.3, 10), color: paint, matrix: M(0, 2.6, 0), smooth: true }, { geometry: cyl(0.075, 0.075, 0.07, 12), color: dark, matrix: M(0, 3.72, 0) }, { geometry: cyl(0.06, 0.06, 0.05, 12), color: dark, matrix: M(0, 4.22, 0) },
@@ -1364,7 +1580,11 @@ export function buildProps(scene, preset, surface, buildings = {}) {
       }
     }
   }
-  put('Guardrails', guardrail(), rails);
+  if(preset.architecturalDetail && rails.length){
+    const posts=pedestrianRail(group,rails);
+    counts.Guardrails=rails.length;
+    counts['Guardrail posts']=posts.length;
+  }else put('Guardrails',guardrail(),rails);
   // The gutters. Along a Japanese back street the rain runs in a concrete channel at the road's edge, covered by a row of concrete lids with a hand slot
   // at each end, and every few metres a steel grating. They are laid as real slabs, two metres at a time, following the slope of the road.
   { const lids = [], kinds = new Set(['lane', 'alley', 'street']);
@@ -1601,7 +1821,7 @@ export function buildProps(scene, preset, surface, buildings = {}) {
       if (distToPolyline(bx, bz, road.points) > 0.5 || !ok(px, pz) || junctions.near(px, pz, 6) || (road.sidewalk ? cls !== C.SIDEWALK : island ? !paved(cls) : cls === C.BUILDING || cls === C.WATER || isRoad(cls)) || solids.hit(px, pz, null, 0.9)) continue;
       const c = Math.cos(rot), sn = Math.sin(rot), on = (lx, lz) => (island ? (v => paved(v) || v === C.LOT || v === C.FOOTPATH)(grid.at(px + c * lx + sn * lz, pz - sn * lx + c * lz)) : grid.at(px + c * lx + sn * lz, pz - sn * lx + c * lz) === C.SIDEWALK) && !solids.hit(px + c * lx + sn * lz, pz - sn * lx + c * lz, null, 0.32);
       const fits = (xs, zs) => xs.every(lx => zs.every(lz => on(lx, lz))), q = { x: px, y: ground(px, pz), z: pz, rot };
-      if ((island || (road.sidewalk && wantShelter && road.sidewalk > 2.2)) && fits([-2.5, -1.9, -1.3, -0.7, -0.1], [-1.0, -0.5, 0, 0.5])) return { ...q, shelter: true };
+      if (((island && wantShelter!==null) || (road.sidewalk && wantShelter && road.sidewalk > 2.2)) && fits([-2.5, -1.9, -1.3, -0.7, -0.1], [-1.0, -0.5, 0, 0.5])) return { ...q, shelter: true };
       if ((road.sidewalk || island) && fits([-2.05, -1.7, -1.3, -0.9, -0.55], [-0.74, -0.5, -0.26])) return { ...q, shelter: false };
       if (!best) best = { ...q, shelter: false, bare: true };
     }
@@ -1689,7 +1909,7 @@ export function buildProps(scene, preset, surface, buildings = {}) {
         break search;
       }
     }
-    stop ||= placeBusStop(near.road, near.x, near.z, near.dx, near.dz, near.side, hash2(Math.round(poi.x), Math.round(poi.z)) % 2 === 0);
+    stop ||= placeBusStop(near.road, near.x, near.z, near.dx, near.dz, near.side, poi.shelter===false?null:poi.shelter===true||terminal||hash2(Math.round(poi.x), Math.round(poi.z)) % 2 === 0);
     if (stop && !busStops.some(q => Math.hypot(q.x - stop.x, q.z - stop.z) < (terminal?5:12))) busStops.push({...stop,platform:poi.platform,kerb:terminal?near:null,uncovered:poi.shelter===false});
   }
   if(square){
@@ -1718,10 +1938,10 @@ export function buildProps(scene, preset, surface, buildings = {}) {
       for(const x of [-1.25,1.25])slab(x,2.842,-1.22,1.83,.042,.115,'#fcf3cf');
       put('Terminal canopies',mergeColored(pieces),roofs);
       for(const roof of roofs){
-        const {x,y,z,rot}=roof;
+        const {x,y,z,rot,sx=1}=roof;
         for(const [a,b] of roof.posts)solids.as('sign').circle(a,b,.125,3.15);
         for(const t of [-1.25,1.25])group.userData.lampHeads.push([
-          x+t*cos(rot)-1.22*sin(rot),y+2.81,z-t*sin(rot)-1.22*cos(rot),2.81,rot,'shelter']);
+          x+t*sx*cos(rot)-1.22*sin(rot),y+2.81,z-t*sx*sin(rot)-1.22*cos(rot),2.81,rot,'shelter']);
       }
     }
   }
@@ -1762,6 +1982,14 @@ export function buildProps(scene, preset, surface, buildings = {}) {
         part(x,2.26,-.33,.047,.085,1.22,'#5d6b71');
         part(x,1.28,-.85,.038,1.39,.06,'#79878c');
       }
+      // A folded canopy edge, rafters and rear gutter within the existing footprint.
+      part(-1.3,2.36,-.92,2.24,.115,.11,'#485861');
+      for(const x of [-2.2,-.4]){
+        part(x,2.27,-.30,.078,.105,1.28,'#53656b');
+        part(x,2.16,-.67,.08,.155,.31,'#60727a');
+        part(x,.1,-.8,.135,.20,.135,'#6e7878');
+      }
+      for(let j=0;j<=6;j++)part(-2.38+.36*j,2.368,-.30,.027,.035,1.24,'#8097a2');
       part(-1.3,2.33,.28,2.2,.135,.06,'#53656b');
       part(-1.3,2.21,-.32,1.38,.042,.094,'#ebe6ce');
       for(let i=0;i<5;i++)part(-1.3,.75+i*.26,-.797,1.77,.024,.018,'#ebeee8');
@@ -1786,7 +2014,7 @@ export function buildProps(scene, preset, surface, buildings = {}) {
   // Everything that stands on the ground gets a soft dark patch under it
   // Parks. A park on the map is only an outline of grass; what makes it a park is what stands in it: benches round the edge looking in, and in the
   // bigger ones a swing, a slide and a sandpit. Each piece is put only where the ground is the park's own grass and nothing else stands.
-  const parkBenches = [], swings = [], slides = [], sandpits = [];
+  const seatBeds = [], parkBenches = [], swings = [], slides = [], sandpits = [];
   // Keep seats back from the kerb and clear of paths, stop poles and queues.
   for(const stop of surface.forecourtStops||[]){
     let best=null;
@@ -1813,8 +2041,23 @@ export function buildProps(scene, preset, surface, buildings = {}) {
     }
   }
   group.userData.stationSeats=parkBenches.length;
+  for(const seat of surface.parkGarden?.seats||[]){
+    const {x,z,dx,dz,rot}=seat;
+    if(!ok(x,z) || ![-.88,0,.88].every(d=>grid.at(x+dx*d,z+dz*d)===C.LOT &&
+      !solids.hit(x+dx*d,z+dz*d,null,.58))) continue;
+    parkBenches.push({x,z,rot,y:ground(x,z)});
+    solids.as('bench').segment(x-.78*dx,z-.78*dz,x+.78*dx,z+.78*dz,.31,.9);
+  }
+  for(const {x,z,dx,dz,rot} of surface.gardenCourt?.seats||[]){
+    if(!ok(x,z)||![-.87,0,.87].every(d=>grid.at(x+d*dx,z+d*dz)===C.GRASS &&
+      !solids.hit(x+d*dx,z+d*dz,null,.57))) continue;
+    parkBenches.push({x,z,rot,y:ground(x,z)});
+    solids.as('bench').segment(x-.78*dx,z-.78*dz,x+.78*dx,z+.78*dz,.31,.9);
+  }
+  group.userData.gardenSeats=parkBenches.length-group.userData.stationSeats;
+
   { const edgeDist = (x, z, ring) => { let d = Infinity; for (let i = 0; i < ring.length; i++) { const [ax, az] = ring[i], [bx, bz] = ring[(i + 1) % ring.length], ux = bx - ax, uz = bz - az, l2 = ux * ux + uz * uz || 1, t = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / l2)); d = Math.min(d, Math.hypot(x - ax - t * ux, z - az - t * uz)); } return d; };
-    const parkGround = (x, z) => { const v = grid.at(x, z); return (v === C.GRASS || v === C.PLAY) && ok(x, z) && !surface.wet.at(x, z); };
+    const parkGround = (x, z) => { const v = grid.at(x, z); return (v === C.GRASS || v === C.PLAY) && !surface.landmarkWalk?.(x,z) && ok(x, z) && !surface.wet.at(x, z); };
     for (const area of scene.areas || []) {
       if ((area.kind !== 'grass' && area.kind !== 'play') || !area.rings?.[0] || area.rings[0].length < 3) continue;
       const ring = area.rings[0]; let size = 0, x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, cx = 0, cz = 0;
@@ -1823,6 +2066,7 @@ export function buildProps(scene, preset, surface, buildings = {}) {
       if (size < 220 || size > 30000) continue;
       const rand = rng(Math.round(cx * 13 + cz * 7) + 911), taken = [];
       const place = (clear, edge0, edge1, tries, footprint) => { for (let k = 0; k < tries; k++) { const x = x0 + rand() * (x1 - x0), z = z0 + rand() * (z1 - z0);
+        if(footprint==='bench'&&surface.gardenCourt?.avoidSeat(x,z))continue;
         if (!inside(x, z, 3) || !pointInPolygon(x, z, area.rings)) continue; const d = edgeDist(x, z, ring); if (d < edge0 || d > edge1) continue;
         if (taken.some(q => Math.hypot(q[0] - x, q[1] - z) < q[2] + clear)) continue;
         const rot = footprint === 'bench' ? Math.atan2(cx - x, cz - z) : Math.round(rand() * 4) * Math.PI / 2 + (rand() - 0.5) * 0.3, sn = Math.sin(rot), cs = Math.cos(rot);
@@ -1837,7 +2081,76 @@ export function buildProps(scene, preset, surface, buildings = {}) {
       }
       for (let k = 0, n = Math.max(2, Math.min(6, Math.round(size / 300))); k < n; k++) { const b = place(1.6, 1.4, 4.5, 50, 'bench'); if (b) { parkBenches.push(b); solids.as('bench').segment(b.x - cos(b.rot) * 0.75, b.z + sin(b.rot) * 0.75, b.x + cos(b.rot) * 0.75, b.z - sin(b.rot) * 0.75, 0.3, 0.9); } }
     }
+    // Look out onto a promenade from the verge. Keep every foot on the
+    // same flat patch and leave both the path and the nearest junction open.
+    if(preset.architecturalDetail){
+      const before=parkBenches.length;
+      for(const road of scene.roads){
+        if(parkBenches.length-before>=8)break;
+        if(!['footpath','promenade'].includes(road.kind)||road.layer||road.tunnel||road.bridge||!(road.width>0))continue;
+        for(let i=1;i<road.points.length&&parkBenches.length-before<8;i++){
+          const [a,b]=road.points[i-1],[c,d]=road.points[i],len=Math.hypot(c-a,d-b);
+          if(len<10)continue;
+          const steps=Math.min(12,1+Math.floor((len-10)/10));
+          for(let j=0;j<steps&&parkBenches.length-before<8;j++){
+          const t0=(j+.5)/steps;
+          const u=(c-a)/len,v=(d-b)/len,X=a+(c-a)*t0,Z=b+(d-b)*t0;
+          if(![C.PROMENADE,C.FOOTPATH].includes(grid.at(X,Z)))continue;
+          for(const side of [1,-1]){
+            const nx=-side*v,nz=side*u,off=road.width*.5+1.25;
+            const x=X+nx*off,z=Z+nz*off,y=ground(x,z),kind=grid.at(x,z);
+            if(kind!==C.GRASS && kind!==C.PLAZA)continue;
+            if(Math.abs(ground(X,Z)-y)>.1||parkBenches.some(p=>(p.x-x)**2+(p.z-z)**2<196))continue;
+            if(scene.clear?.some(p=>(p.x-x)**2+(p.z-z)**2<(p.r+2)**2))continue;
+            let clear=true;
+            footprint:for(let t=-1.2;t<=1.21;t+=.4)for(let k=-.75;k<=.76;k+=.375){
+              const px=x+t*u+nx*k,pz=z+t*v+nz*k;
+              if(!ok(px,pz)||grid.at(px,pz)!==kind||surface.approachAt?.(px,pz)||
+                  surface.rideAt?.(px,pz)||surface.wet.at(px,pz)||surface.landmarkWalk?.(px,pz)||
+                  surface.cycleAt?.(px,pz)||surface.underViaduct?.(px,pz)||surface.forecourtAt?.(px,pz)||
+                  solids.hit(px,pz,null,.48)||Math.abs(ground(px,pz)-y)>.035){clear=false;break footprint}
+            }
+            if(!clear)continue;
+            const seat={x,y,z,rot:Math.atan2(-nx,-nz)};
+            parkBenches.push(seat);
+            // Keep the back of the trough inside the sampled 75 cm verge.
+            // Offset the collision centre towards the planter, away from the path.
+            if(kind===C.PLAZA){
+              seatBeds.push(seat);
+              const bx=x+.525*nx,bz=z+.525*nz;
+              solids.as('bench').segment(bx-.58*u,bz-.58*v,bx+.58*u,bz+.58*v,.21,.65);
+            }
+            solids.as('bench').segment(x-.77*u,z-.77*v,x+.77*u,z+.77*v,.32,.91);
+            break;
+          }
+          }
+        }
+      }
+      group.userData.vergeSeats=parkBenches.length-before;
+    }
     const wood = '#a8713f', iron = '#3a3f42', pipe = (x0, y0, z0, x1, y1, z1, r, color) => { const d = new THREE.Vector3(x1 - x0, y1 - y0, z1 - z0), len = d.length(), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); return { geometry: cyl(r, r, len, 8), color, matrix: new THREE.Matrix4().compose(new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), q, new THREE.Vector3(1, 1, 1)), smooth: true }; };
+    if(seatBeds.length){
+      // A recessed plinth, dark soil and four thin mineral coping strips.
+      const bed=[], slab=(w,h,d,x,y,z,color)=>bed.push({geometry:box(w,h,d),matrix:M(x,y,z),color});
+      slab(1.38,.06,.31,0,.025,-.53,'#514d46');
+      slab(1.50,.36,.38,0,.235,-.53,'#9d9385');
+      slab(1.40,.019,.28,0,.424,-.53,'#473626');
+      for(const sign of [-1,1]){
+        slab(1.52,.052,.05,0,.441,-.53+.165*sign,'#bab2a4');
+        slab(.06,.052,.28,.73*sign,.441,-.53,'#bab2a4');
+      }
+      // Rosettes emerge at soil level. Tapered blades lean out from the crown.
+      for(let i=0;i<13;i++){
+        const x=(i-6)*.101,z=-.53+.057*sin(i*4.7);
+        for(let j=0;j<11;j++){
+          const angle=j*2.4+i, tilt=.15+j*.095, h=.18+.13*(.5+.5*cos(i*4+j))-.008*j;
+          const r=Math.sin(tilt)*h*.5;
+          bed.push({geometry:cyl(.002,.022,h,4),color:['#436336','#667c3d','#738947','#2c502e'][(i+j)%4],
+            matrix:M(x+sin(angle)*r,.427+cos(tilt)*h*.5,z+cos(angle)*r,1,1,1,0,angle-Math.PI/2,-tilt)});
+        }
+      }
+      put('Seat planters',mergeColored(bed),seatBeds);
+    }
     // a park bench: cast-iron ends, a seat of four slats and a back of three, leaning a little, with arm rests
     { const parts = [];
       for (const x of [-0.68, 0.68]) parts.push({ geometry: box(0.05, 0.42, 0.06), color: iron, matrix: M(x, 0.21, 0.16) }, { geometry: box(0.05, 0.86, 0.06), color: iron, matrix: M(x, 0.45, -0.22, 1, 1, 1, -0.16) }, { geometry: box(0.05, 0.05, 0.46), color: iron, matrix: M(x, 0.4, -0.02) },

@@ -1,7 +1,10 @@
+import {prefix} from './style/frame-uploads.js';
 // Things that add motion to the town: swaying trees, grass and small flowers underfoot, birds in the sky.
 // All for looks only: none take part in collision, and grass and birds are left out of the GLB export.
 import * as THREE from 'three';
-import { C, isRoad } from './surface.js';
+import {groundLeaves} from './style/ground-leaves.js';
+import { C } from './surface.js';
+import {lotVegetation} from './style/lot-vegetation.js';
 import { hash2 } from './geo.js';
 import { shade } from './textures.js';
 import { lotWeedField, urbanField } from './lot.js';
@@ -13,7 +16,7 @@ const h01 = (a, b) => hash2(a, b) / 4294967296;
 // The mark is read by the finishing passes. Drawn straight to the screen (the plain finish, which a slow machine is switched to by itself) there is
 // nobody to read it, and on some machines the page then shows through the leaves, washing trees and grass out to white: so it is 1 there.
 export const leafMark = { value: 0.2 };
-export function addSway(material, { strength = 0.02, unit = 1, flutter = 0.006 } = {}) {
+export function addSway(material, { strength = 0.02, unit = 1, flutter = 0.006, blade = false } = {}) {
   material.onBeforeCompile = shader => {
     shader.uniforms.uLifeTime = lifeTime;
     shader.vertexShader = 'uniform float uLifeTime;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -30,10 +33,14 @@ export function addSway(material, { strength = 0.02, unit = 1, flutter = 0.006 }
         transformed.z += (cos(uLifeTime * 1.05 + swayPhase * 1.3)) * swayUp * gust * ${(strength * 0.7).toFixed(4)};
         transformed.xz += vec2(sin(uLifeTime * 5.1 + position.y * 23.0 + position.x * 17.0 + swayPhase), cos(uLifeTime * 4.3 + position.z * 19.0 + swayPhase)) * swayUp * ${flutter.toFixed(4)};
       }`);
+    // For a thin translucent blade with a deliberately upward normal, the
+    // back of the blade must receive the same skylight as its front.
+    if(blade)shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_begin>',
+      '#include <normal_fragment_begin>\n#ifdef DOUBLE_SIDED\n normal*=faceDirection;\n#endif');
     // Foliage and grass are marked (a small fourth colour value), so the anime finish does not ink a line round every overlapping leaf
     shader.fragmentShader = shader.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  gl_FragColor.a = uLeafMark;').replace('void main', 'uniform float uLeafMark;\nvoid main'); shader.uniforms.uLeafMark = leafMark;
   };
-  material.customProgramCacheKey = () => `sway2|${strength}|${unit}|${flutter}`;
+  material.customProgramCacheKey = () => `sway2|${strength}|${unit}|${flutter}|${blade}`;
   return material;
 }
 
@@ -49,13 +56,19 @@ export function stalkGeometry() {                                               
   return g;
 }
 
-export function tuftGeometry() {                                                // one tuft of grass: eight broad blades that bend outward, dark at the root and pale at the tip
+export function tuftGeometry(simple=false) {                                                // one tuft of grass: thin blades that bend outward, dark at the root and pale at the tip
   const pos = [], col = [], W = new THREE.Color('#ffffff'), tone = t => { const k = 0.42 + 0.58 * t; return [W.r * k, W.g * k, W.b * k]; };
   for (let i = 0; i < 13; i++) {                                                // many narrow blades, of uneven height, read as soft grass; a few broad ones read as a weed
-    const a = i / 13 * Math.PI * 2 + i * 0.9, lean = 0.12 + (i % 4) * 0.09, w = 0.04 + (i % 3) * 0.012, h = 0.5 + (i % 5) * 0.11, r = 0.03 + (i % 3) * 0.045;
+    const a = i / 13 * Math.PI * 2 + i * 0.9, lean = 0.12 + (i % 4) * 0.08, w = 0.017 + (i % 3) * 0.005, h = 0.42 + (i % 5) * 0.104, r = 0.04 + (i % 3) * 0.091;
     const dx = Math.cos(a), dz = Math.sin(a), px = -dz, pz = dx;
     const at = (t, side) => { const out = r + lean * t * t, ww = w * (1 - t * 0.55) * side; return [dx * out + px * ww, h * t * (1 - 0.12 * t), dz * out + pz * ww]; };
     const b0 = at(0, -1), b1 = at(0, 1), m0 = at(0.55, -1), m1 = at(0.55, 1), tip = [dx * (r + lean * 1.25), h * 0.9, dz * (r + lean * 1.25)];
+    // Outside the foreground keep all thirteen tips and their positions.
+    // Preserve projected area with one slightly wider triangle per blade.
+    if(simple){
+      pos.push(...at(0,-1.255),...at(0,1.255),...tip);
+      col.push(...tone(.089),...tone(.089),...tone(1.09));continue;
+    }
     pos.push(...b0, ...b1, ...m1, ...b0, ...m1, ...m0, ...m0, ...m1, ...tip);
     col.push(...tone(0), ...tone(0), ...tone(0.6), ...tone(0), ...tone(0.6), ...tone(0.6), ...tone(0.6), ...tone(0.6), ...tone(1));
   }
@@ -76,9 +89,15 @@ export function buildNearGrass(surface, preset, { radius = 26, cell = 0.3, capac
   const G = preset.ground, snow = preset.conditions?.weather === 'snow';
   const density = { [C.GRASS]: 0.95, [C.PLAY]: 0.7, [C.WOOD]: 0.55, [C.CEMETERY]: 0.3, [C.FARM]: 0.5, [C.LOT]: 0.07, [C.SAND]: 0.05 };
   const tint = { [C.WOOD]: shade(G.wood || G.grass, 0.12), [C.SAND]: shade(G.grass, -0.1) };
-  const material = addSway(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide }), { strength: 0.24, unit: 1, flutter: 0.03 });
+  const material = addSway(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide }), { strength: 0.16, unit: 1, flutter: 0.02, blade: true });
   if (preset.mood?.night) material.color.set('#4d5a66');           // by night the blades are dark too
   const grass = new THREE.InstancedMesh(tuftGeometry(), material, capacity);
+  const shortGrass=preset.architecturalDetail&&radius>14 ?
+    new THREE.InstancedMesh(tuftGeometry(true),material,capacity) : null;
+  if(shortGrass){
+    shortGrass.name='Grass beyond the foreground';
+    shortGrass.frustumCulled=false;shortGrass.receiveShadow=true;shortGrass.count=0;
+  }
   // Among the tufts, taller stalks that carry seed heads (the ears of meadow grasses): they break the even top of the grass and catch the light.
   const stalks = new THREE.InstancedMesh(stalkGeometry(), addSway(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide }), { strength: 0.3, unit: 1, flutter: 0.05 }), 5000);
   stalks.name = 'Grass stalks'; stalks.frustumCulled = false; stalks.count = 0;
@@ -90,61 +109,106 @@ export function buildNearGrass(surface, preset, { radius = 26, cell = 0.3, capac
   const stones = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true }), 2600);
   stones.name = 'Small stones'; stones.frustumCulled = false; stones.count = 0; stones.castShadow = false; stones.receiveShadow = true;
   const stoneTones = ['#8f8a80', '#a39c8d', '#77736b', '#b3ab9a', '#6b6660'], green = v => v === C.GRASS || v === C.WOOD || v === C.FARM || v === C.PLAY;
-  const group = new THREE.Group(); group.name = 'Near life'; group.add(grass, flowers, stones, stalks);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color();
+  const group = new THREE.Group(); group.name = 'Near life'; group.add(grass, flowers, stones, stalks);if(shortGrass)group.add(shortGrass);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), s = new THREE.Vector3(), p = new THREE.Vector3();
+  // Fixed pigments and sample directions recur thousands of times at
+  // walking speed. Avoid allocating tuples and parsing CSS for each tuft.
+  const colours=new Map();
+  const pigment=hex=>{
+    let colour=colours.get(hex);
+    if(!colour){colour=new THREE.Color(hex);colours.set(hex,colour);}
+    return colour;
+  };
+  const at=(x,z)=>surface.classAt(x,z);
+  const nearGreen=(x,z,d)=>green(at(x+d,z))||green(at(x-d,z))||green(at(x,z+d))||green(at(x,z-d));
+  const lot=snow?null:lotVegetation(surface,banks,cell,radius,nearGreen);
   // the colour of a meadow is never even: broad patches run from deep green through fresh green to a yellowed green, and each tuft differs a little
+  const lawnTones=['#465923','#648128','#788c39','#918432'];
   const greens = [shade(G.grass, -0.2), shade(G.grass, -0.08), shade(G.grass, 0.06), shade(G.grass, 0.18), mixHex(shade(G.grass, 0.2), '#c9c75a', 0.4)],
     patch = (x, z) => (Math.sin(x * 0.11 + Math.sin(z * 0.07) * 2.1) + Math.sin(z * 0.13 + Math.sin(x * 0.05) * 1.7) + Math.sin((x + z) * 0.31) * 0.5) / 2.5, petals = ['#ffffff', '#ffe36b', '#ffb7d0', '#c9b6ff'];
+  const beds=surface.trailBed;
+  const litter=beds&&!snow?groundLeaves():null;
+  if(litter)group.add(litter);
+  const autumn=preset.conditions?.season==='autumn';
+  const litterPalette=autumn?['#93543a','#743d24','#c37924','#b29033','#684431']:
+    ['#88684a','#877154','#746545','#594b3a','#625438'];
   let cx = Infinity, cz = Infinity;
-  const replant = (x, z) => {
+  const replant = (x, z, eye) => {
     cx = x; cz = z;
-    let count = 0, blooms = 0, pebbles = 0, ears = 0;
+    let count = 0, blooms = 0, pebbles = 0, ears = 0, leaves=0, simpleCount=0;
+    const ox=eye?.x??x,oz=eye?.z??z;
     const lotWeeds = lotWeedField(x - radius, z - radius, radius * 2, scene ? urbanField(scene) : null);
     const i0 = Math.floor((x - radius) / cell), i1 = Math.ceil((x + radius) / cell), j0 = Math.floor((z - radius) / cell), j1 = Math.ceil((z + radius) / cell);
     for (let j = j0; j <= j1 && count < capacity; j++) for (let i = i0; i <= i1 && count < capacity; i++) {
       const r1 = h01(i, j), r2 = h01(i + 91, j - 37), r3 = h01(i - 13, j + 57);
       const px = (i + r1) * cell, pz = (j + r2) * cell, d = Math.hypot(px - x, pz - z);
-      if (d > radius || Math.abs(px) > surface.half - 1 || Math.abs(pz) > surface.half - 1) continue;
+      if (d > radius || surface.rideAt?.(px,pz) || Math.abs(px) > surface.half - 1 || Math.abs(pz) > surface.half - 1) continue;
       const kind = surface.classAt(px, pz);
-      if(kind===C.LOT && ((surface.stationSquare?.maintained(px,pz))||surface.forecourtAt?.(px,pz)||surface.cycleAt?.(px,pz)||surface.hardAt?.(px,pz)))continue;
-      let chance = density[kind], fringe = 0, bank = false;
-      if (kind === C.LOT && banks.size && banks.has(Math.round(px) + ',' + Math.round(pz))) { chance = 0.85; bank = true; }
-      // nothing grows out of the paving laid round a building
-      else if (kind === C.LOT && [[2.4, 0], [-2.4, 0], [0, 2.4], [0, -2.4], [5, 0], [-5, 0], [0, 5], [0, -5], [3.5, 3.5], [-3.5, 3.5], [3.5, -3.5], [-3.5, -3.5]].some(([ox, oz]) => surface.classAt(px + ox, pz + oz) === C.BUILDING)) chance = 0;
+      const soil=kind===C.LOT?lot(i,j,px,pz,d,lotWeeds):null;
+      if(kind===C.LOT&&!soil)continue;
+      const bed=beds && (kind===C.FOOTPATH||kind===C.PROMENADE)?beds.at(px,pz):0;
+      const paved=bed===3 || (bed && surface.parkGarden?.sealed?.(px,pz));
+      if(paved)continue;
+      let chance=soil?soil.chance:density[kind],fringe=soil?soil.fringe:0;
+      const weedy=soil?soil.weedy:0;
       // Where grass meets a path, a lot or a kerb, it does not stop at a ruled line: it creeps over the edge, thinner and shorter the further out.
-      if (!green(kind) && kind !== C.BUILDING && kind !== C.WATER && kind !== C.RAIL && kind !== C.SIDEWALK && kind !== C.PLAZA && d < radius * 0.75) {
-        const near = [[0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]].some(([ox, oz]) => green(surface.classAt(px + ox, pz + oz))), reach = kind === C.FOOTPATH || kind === C.LOT || kind === C.SAND ? 0.9 : 0.55;
-        if (near) { chance = 0.6; fringe = 0.62; } else if ([[reach, 0], [-reach, 0], [0, reach], [0, -reach]].some(([ox, oz]) => green(surface.classAt(px + ox, pz + oz)))) { chance = 0.22; fringe = 0.4; } }
+      if (!soil && !green(kind) && kind !== C.BUILDING && kind !== C.WATER && kind !== C.RAIL && kind !== C.SIDEWALK && kind !== C.PLAZA && d < radius * 0.75) {
+        const near = nearGreen(px,pz,.3), reach = kind === C.FOOTPATH || kind === C.SAND ? 0.9 : 0.55;
+        if (near) { chance = 0.6; fringe = 0.62; } else if (nearGreen(px,pz,reach)) { chance = 0.22; fringe = 0.4; } }
+      if(bed===2){chance=0;fringe=0;}
+      const trailEdge=bed===1;
+      if(litter && leaves<litter.instanceMatrix.count && trailEdge && d<radius*.77 &&
+         !surface.deck.at(px,pz) && r2<(autumn?.85:.39) && !scene?.swept?.has(Math.round(px/2)+','+Math.round(pz/2))){
+        const nearTree=patch(px*2.2+15,pz*2.2-21);
+        if(nearTree>-.16 && nearGreen(px,pz,1)){
+          const a=surface.heightAt(px,pz);
+          p.set(px,a+.005,pz);q.setFromAxisAngle(up,r3*6.28);
+          const size=(.52+r1*.59)*(1-THREE.MathUtils.smoothstep(d,radius*.56,radius*.77));
+          s.setScalar(size);
+          litter.setMatrixAt(leaves,m.compose(p,q,s));
+          litter.setColorAt(leaves++,pigment(litterPalette[Math.floor(h01(i+54,j-9)*5)]));
+        }
+      }
       // stones: on footpaths of earth, bare lots and sand; a few at the edge of a lane
-      if (pebbles < 2600 && d < radius * 0.6 && (kind === C.FOOTPATH || kind === C.LOT || kind === C.SAND || kind === C.FARM) && h01(i * 3 + 17, j * 5 - 29) < (kind === C.FOOTPATH ? 0.11 : 0.05) && !surface.deck.at(px, pz)) {
-        const k = 0.01 + h01(i - 71, j + 9) ** 2 * 0.02,   /* gravel, not rocks: at most 6 cm or so across, half sunk, so that feet and wheels pass over it without looking wrong (it has no collision) */ ry = h01(i + 3, j + 77) * 6.283; q.setFromAxisAngle(up, ry); s.set(k * (1 + r1 * 0.5), k * 0.45, k); p.set(px + 0.11, surface.heightAt(px, pz) + k * 0.08, pz - 0.07);
-        stones.setMatrixAt(pebbles, m.compose(p, q, s)); stones.setColorAt(pebbles, c.set(stoneTones[Math.floor(h01(i + 41, j - 3) * 4.999)])); pebbles++; }
-      if (!fringe && !bank && chance && kind === C.SAND) chance = patch(px * 0.5 + 9, pz * 0.5 - 4) > 0.55 ? 0.07 : 0.0015;      // dune grass in loose drifts
+      if (pebbles < 2600 && d < radius * 0.6 && (kind === C.FOOTPATH || kind === C.LOT || kind === C.SAND || kind === C.FARM) && h01(i * 3 + 17, j * 5 - 29) < (trailEdge?.57:kind===C.FOOTPATH?.09:.05) && !surface.deck.at(px, pz)) {
+        const k = 0.01 + h01(i - 71, j + 9) ** 2 * 0.02,   /* gravel, not rocks: at most 6 cm or so across, half sunk, so that feet and wheels pass over it without looking wrong (it has no collision) */ ry = h01(i + 3, j + 77) * 6.283; q.setFromAxisAngle(up, ry); s.set(k * (1 + r1 * 0.5), k * 0.45, k); p.set(px, surface.heightAt(px, pz) + k * 0.12, pz);
+        stones.setMatrixAt(pebbles, m.compose(p, q, s)); stones.setColorAt(pebbles, pigment(stoneTones[Math.floor(h01(i + 41, j - 3) * 4.999)])); pebbles++; }
+      if (!fringe && chance && kind === C.SAND) chance = patch(px * 0.5 + 9, pz * 0.5 - 4) > 0.55 ? 0.07 : 0.0015;      // dune grass in loose drifts
       if (kind === C.FOOTPATH && scene?.swept?.has(Math.round(px / 2) + ',' + Math.round(pz / 2))) { chance = 0; fringe = 0; }   // a path that is kept swept (under the shrine gates)
-      let weedy = 0; if (!fringe && !bank && chance && kind === C.LOT && !surface.underViaduct?.(px, pz)) { weedy = lotWeeds(px, pz); { const sl = Math.hypot(surface.heightAt(px + 3, pz) - surface.heightAt(px - 3, pz), surface.heightAt(px, pz + 3) - surface.heightAt(px, pz - 3)) / 6; if (sl > 0.16) weedy = Math.max(weedy, Math.min(0.9, 0.3 + (sl - 0.16) * 4)); } if (weedy > 0.22 && [[4.6, 0], [-4.6, 0], [0, 4.6], [0, -4.6], [3.3, 3.3], [-3.3, 3.3], [3.3, -3.3], [-3.3, -3.3], [2.3, 0], [-2.3, 0], [0, 2.3], [0, -2.3]].some(([ox, oz]) => surface.classAt(px + ox, pz + oz) === C.BUILDING)) weedy = 0; chance = weedy > 0.22 ? 0.2 + weedy * 0.6 : 0.006; }      // on open ground the blades stand where the ground is painted weedy (they used to be sprinkled evenly over bare earth)
-      if (!fringe && !bank && (kind === C.LOT) && chance > 0.1 && [[3, 0], [-3, 0], [0, 3], [0, -3]].some(([ox, oz]) => isRoad(surface.classAt(px + ox, pz + oz)))) chance = 0.012;   // not along the road edge (shop forecourts and the like)
-      if (kind === C.LOT && surface.underViaduct?.(px, pz)) continue;                                                             // nothing grows on the concrete under a viaduct
       if (!chance || r3 > chance || surface.deck.at(px, pz) || surface.parkAt?.(px, pz) || surface.bare?.some(b => Math.hypot(b[0] - px, b[1] - pz) < b[2])) continue;   // none in a sandpit or on the worn earth under a swing
+      const lawn=kind===C.GRASS || kind===C.PLAY;
+      const trimmed=lawn && (surface.parkGarden?.inside(px,pz) || scene?.buildings?.length>20);
       const fade = 1 - Math.max(0, (d - radius * 0.7) / (radius * 0.3)), tall = 0.5 + 0.5 * patch(px * 1.7 + 40, pz * 1.7 - 15), size = (0.3 + r1 * 0.2 + tall * 0.22) * (kind === C.LOT ? 0.34 + weedy * 0.3 : kind === C.PLAY ? 0.7 : 1) * (0.35 + 0.65 * fade) * (fringe || 1);
       const y = surface.heightAt(px, pz) - 0.02;
-      if (ears < 5000 && !fringe && (kind === C.GRASS || kind === C.WOOD || kind === C.FARM) && tall > 0.45 && h01(i * 5 + 3, j * 3 - 11) < 0.05 && d < radius * 0.8) { const k = (0.75 + r1 * 0.5) * (0.5 + 0.5 * fade);
-        q.setFromAxisAngle(up, r1 * 6.283); s.set(k, k * (0.8 + tall * 0.3), k); p.set(px + 0.07, y, pz - 0.05); stalks.setMatrixAt(ears, m.compose(p, q, s)); stalks.setColorAt(ears, c.set(h01(i + 9, j + 5) < 0.5 ? '#c9c07a' : '#a8b06a')); ears++; }
-      q.setFromAxisAngle(up, r2 * 6.283); s.set(size * (1.05 + r1 * 0.5), size * (0.85 + r2 * 0.35), size * (1.05 + r2 * 0.5)); if (kind === C.SAND && !fringe && !bank) { s.x *= 0.5; s.z *= 0.5; s.y *= 1.15; } p.set(px, y, pz);
-      grass.setMatrixAt(count, m.compose(p, q, s));
-      grass.setColorAt(count, c.set((!fringe && !bank && kind === C.SAND && ['#a7ab72', '#96a065', '#b6b383', '#8c9960'][Math.floor(r2 * 3.999)]) || (!fringe && !bank && tint[kind]) || greens[Math.max(0, Math.min(4, Math.floor((patch(px, pz) * 0.5 + 0.5) * 4 + r1 * 1.6 - 0.3)))]));
+      if (!trimmed && ears < 5000 && !fringe && (kind === C.GRASS || kind === C.WOOD || kind === C.FARM) && tall > 0.45 && h01(i * 5 + 3, j * 3 - 11) < 0.05 && d < radius * 0.8) { const k = (0.75 + r1 * 0.5) * (0.5 + 0.5 * fade);
+        q.setFromAxisAngle(up, r1 * 6.283); s.set(k, k * (0.8 + tall * 0.3), k); p.set(px + 0.07, y, pz - 0.05); stalks.setMatrixAt(ears, m.compose(p, q, s)); stalks.setColorAt(ears, pigment(h01(i + 9, j + 5) < 0.5 ? '#c9c07a' : '#a8b06a')); ears++; }
+      q.setFromAxisAngle(up, r2 * 6.283); s.set(size * (1.05 + r1 * 0.5), size * (0.85 + r2 * 0.35), size * (1.05 + r2 * 0.5)); if (kind === C.SAND && !fringe) { s.x *= 0.5; s.z *= 0.5; s.y *= 1.15; } p.set(px, y, pz);
+      if(trimmed)s.y*=.35+.22*tall;
+      const cutGrass=lawn&&surface.gardenCourt?.turfAt(px,pz);
+      if(cutGrass){s.y*=.51;s.x*=.81;s.z*=.81;}
+      const compact=shortGrass && (px-ox)**2+(pz-oz)**2>(8.5+4.5*r2)**2;
+      const mesh=compact?shortGrass:grass,index=compact?simpleCount++:count-simpleCount;
+      mesh.setMatrixAt(index,m.compose(p,q,s));
+      mesh.setColorAt(index, pigment((cutGrass && lawnTones[Math.floor(r2*3.999)]) || (!fringe && kind === C.SAND && ['#a7ab72', '#96a065', '#b6b383', '#8c9960'][Math.floor(r2 * 3.999)]) || (!fringe && tint[kind]) || greens[Math.max(0, Math.min(4, Math.floor((patch(px, pz) * 0.5 + 0.5) * 4 + r1 * 1.6 - 0.3)))]));
       count++;
       if (!snow && blooms < 600 && (kind === C.GRASS || kind === C.PLAY) && h01(i + 5, j + 5) < 0.02) {
-        p.set(px + 0.1, y + size * 0.72, pz + 0.08); { const k = 0.55 + r2 * 0.5; s.set(k, k * 0.4, k); }   // a small flat bloom among the blades, not a gem floating over them
-        flowers.setMatrixAt(blooms, m.compose(p, q, s)); flowers.setColorAt(blooms, c.set(petals[Math.floor(r1 * 3.999)])); blooms++;
+        p.set(px + 0.1, y + size * (trimmed?.31:.65), pz + 0.08); { const k = 0.55 + r2 * 0.5; s.set(k, k * 0.4, k); }   // a small flat bloom among the blades, not a gem floating over them
+        flowers.setMatrixAt(blooms, m.compose(p, q, s)); flowers.setColorAt(blooms, pigment(petals[Math.floor(r1 * 3.999)])); blooms++;
       }
     }
-    stalks.count = ears; stalks.instanceMatrix.needsUpdate = true; if (stalks.instanceColor) stalks.instanceColor.needsUpdate = true;
-    grass.count = count; flowers.count = blooms; stones.count = pebbles; stones.instanceMatrix.needsUpdate = true; if (stones.instanceColor) stones.instanceColor.needsUpdate = true;
-    grass.instanceMatrix.needsUpdate = flowers.instanceMatrix.needsUpdate = true;
-    if (grass.instanceColor) grass.instanceColor.needsUpdate = true;
-    if (flowers.instanceColor) flowers.instanceColor.needsUpdate = true;
+    const refresh=(mesh,n)=>{
+      mesh.count=n;
+      prefix(mesh.instanceMatrix,n);
+      prefix(mesh.instanceColor,n);
+    };
+    if(litter)refresh(litter,leaves);
+    refresh(stalks,ears);
+    refresh(grass,count-simpleCount);
+    if(shortGrass)refresh(shortGrass,simpleCount);
+    refresh(stones,pebbles);
+    refresh(flowers,blooms);
   };
-  group.userData.update = focus => { if (focus && Math.hypot(focus.x - cx, focus.z - cz) > 5) replant(focus.x, focus.z); };
+  group.userData.update = (focus,eye) => { if (focus && Math.hypot(focus.x - cx, focus.z - cz) > 5) replant(focus.x, focus.z, eye); };
   if (snow) { group.visible = false; group.userData.update = () => {}; }
   return group;
 }
@@ -236,8 +300,8 @@ export function buildAir(preset,trees=[]) {
       seen++;
     }
     geometry.setDrawRange(0,seen);
-    geometry.attributes.color.needsUpdate=true;
-    geometry.attributes.position.needsUpdate = true;
+    prefix(geometry.attributes.color,seen);
+    prefix(geometry.attributes.position,seen);
   };
   return points;
 }
@@ -282,7 +346,7 @@ export function createPuffs(capacity = 96) {
 
 // Morning mist: from dawn through the morning, thin patches of fog over water and low ground.
 export function buildMist(surface, preset) {
-  const hour = preset.conditions?.hour ?? 12;
+  const hour = preset.conditions?.paletteHour ?? preset.conditions?.hour ?? 12;
   if (hour < 4.8 || hour > 8.6 || preset.mood.precipitation) return null;
   const spots = [], half = surface.half - 6;
   for (let n = 0; n < 4000 && spots.length < 260; n++) {
@@ -362,7 +426,7 @@ export function buildSkyShow(preset, sunDirection) {
     }
   }
   // layers of colour along the horizon at dawn and dusk (deeper towards the sun)
-  const low = Math.min(1, Math.max(0, (0.5 - sunDirection.y) / 0.35));
+  const low = c.solar ? 1-THREE.MathUtils.smoothstep(c.solar.altitude,3,12) : Math.min(1, Math.max(0, (0.5 - sunDirection.y) / 0.35));
   if (clear && !mood.night && low > 0.05) {
     const band = new THREE.Mesh(new THREE.CylinderGeometry(1800, 1800, 900, 48, 1, true), new THREE.ShaderMaterial({ side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       uniforms: { uSun: { value: new THREE.Vector2(sunDirection.x, sunDirection.z).normalize() }, uWarm: { value: new THREE.Color(mood.sunColor) }, uCool: { value: new THREE.Color('#b05a8c') }, uStrength: { value: low } },

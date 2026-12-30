@@ -4,9 +4,10 @@
 // Assumes each import statement is on one line and export comes right before a declaration (export function / const / class).
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve, relative } from 'node:path';
+import { compactSource } from './compact-source.mjs';
 
 const [entry, output, ...flags] = process.argv.slice(2);
-if (!entry || !output) { console.error('Usage: node tools/bundle.mjs <entry.js> <output.js> [--global name]'); process.exit(1); }
+if (!entry || !output) { console.error('Usage: node tools/bundle.mjs <entry.js> <output.js> [--global name] [--compact]'); process.exit(1); }
 const globalName = flags[0] === '--global' ? flags[1] : null;
 const order = [], seen = new Map(), external = new Map();
 const idOf = file => '__m_' + relative(process.cwd(), file).replace(/[^a-zA-Z0-9]/g, '_');
@@ -25,6 +26,7 @@ function visit(file) {
   // an import for its effect only (import './x.js';): the module is folded in ahead of this one, and the line goes
   source = source.replace(/^import\s+['"](.+?)['"];?\s*$/gm, (line, from) => { if (!from.startsWith('.')) { external.set(`|${from}`, `import '${from}';`); return ''; } visit(resolve(dirname(file), from)); return ''; });
   source = source.replace(/^export\s+(async\s+function\*?|function\*?|const|let|class)\s+([A-Za-z0-9_$]+)/gm, (line, kind, name) => { exports.push(name); return `${kind} ${name}`; });
+  if (flags.includes('--compact')) source = compactSource(source);
   seen.set(file, `const ${idOf(file)} = (() => {\n${source}\nreturn { ${exports.join(', ')} };\n})();\n`);
   order.push(file);
 }
@@ -36,4 +38,4 @@ writeFileSync(output, text);
 // A bundle that does not parse must never be handed out: check it now, and stop the build if it is broken.
 { const { spawnSync } = await import('node:child_process'); const check = spawnSync(process.execPath, ['--check', resolve(output)], { encoding: 'utf8' });
   if (check.status !== 0) { console.error(`${output} does not parse:\n${check.stderr}`); process.exit(1); } }
-console.log(`${output}: ${order.length} modules, ${(text.length / 1024).toFixed(1)} KB`);
+console.log(`${output}: ${order.length} modules, ${(Buffer.byteLength(text) / 1024).toFixed(1)} KiB`);

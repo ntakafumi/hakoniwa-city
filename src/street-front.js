@@ -46,6 +46,15 @@ export function serviceTrim(e,fine,base,mid,half,height,width,seed,meterSide){
       part(trim,side*(half+.04),lintel-.039,reach*.42,.019,.022,reach*.39);
     }
   }
+  // High-use service doors have a closer on the hinge side. The arm
+  // touches the closer and a shoe fixed to the top frame.
+  if(height>1.98 && half>.34 && (seed&3)!==0){
+    const pivot=-half+.18;
+    part(dark,pivot,height-.085,.045,.119,.034,.027);
+    part(silver,pivot,height-.038,.054,.014,.014,.014);
+    part(trim,pivot+.079,height-.016,.054,.092,.009,.012);
+    part(dark,pivot+.158,height+.012,.046,.025,.022,.022);
+  }
   const side=meterSide?-meterSide:((seed>>>5)&1?1:-1);
   if(width/2-half<.51)return;
   const x=side*(half+.249);

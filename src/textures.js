@@ -1,6 +1,10 @@
+import { mineralGrain } from './mineral-grain.js';
+import {barkRelief} from './bark-relief.js';
 // Procedural textures. No image files; everything is drawn with Canvas 2D.
 // A facade is a tile of "one bay × one floor", repeated along the wall and up the floors.
+import { granite } from './landmarks/mineral.js';
 import { lettering } from './shop-signs.js';
+import { paintLanternInscription } from './style/lantern-lettering.js';
 import * as THREE from 'three';
 import { rng } from './geo.js';
 
@@ -302,6 +306,39 @@ export function facadeTexture(style, wallColour, part, seed, finish = '') {
   relief = null;
   const W = R * 2, pw = white.getContext('2d').getImageData(0, 0, W, W).data, pb = black.getContext('2d').getImageData(0, 0, W, W).data, packed = new Uint8Array(W * W * 4);
   for (let i = 0; i < packed.length; i += 4) { packed[i] = pb[i]; packed[i + 1] = pb[i + 1]; packed[i + 2] = pb[i + 2]; packed[i + 3] = Math.max(0, Math.max(pw[i] - pb[i], pw[i + 1] - pb[i + 1], pw[i + 2] - pb[i + 2])); }
+  // Alpha is the contribution of the wall tint in this paired black/white
+  // bake. Leave glass, painted trim and openings out of the patina.
+  const masonry=['house','shop','apartment','office','public'].includes(style);
+  const wear=masonry ? (style==='office'?.44:finish==='brick'?1.12:.87) : 0;
+  if(wear){
+    // Bake a narrow contact shadow and runoff below actual glazing.
+    // Use the relief mask so blank bays and painted trim stay untouched.
+    const rock=atob(mineralGrain.stone);
+    const drip=new Float32Array(W),sill=new Uint8Array(W);
+    const pane=(x,y)=>height[((y>>1)*R+(x>>1))*4]<80;
+    for(let y=0;y<W;y++){
+      const splash=part==='upper'?0:Math.max(0,((y%R)/R-.82)/.18);
+      for(let x=0;x<W;x++){
+        const i=(y*W+x)*4+3;
+        if(y%R===0){drip[x]=0;sill[x]=0;}
+        if(pane(x,y)){
+          const edge=x%R>5&&x%R<R-6&&(!pane(x-5,y)||!pane(x+5,y));
+          drip[x]=edge?.23:.16;
+          sill[x]=edge?7:4;
+          continue;
+        }
+        if(drip[x]>0)drip[x]*=drip[x]>.161?.977:.84;
+        if(packed[i]<140)continue;
+        const grain=rock.charCodeAt(((y&127)<<7)+(x&127))-128;
+        const run=rock.charCodeAt((((y>>3)&127)<<7)+((x>>1)&127))-128;
+        // A ledge shelters a strip immediately below it. Water escapes
+        // via the jambs, leaving tapered streaks with irregular edges.
+        const lip=sill[x]?sill[x]--*.026:0;
+        const streak=Math.max(0,-run-4)*(.28+.8*splash+drip[x]*2.1);
+        packed[i]=Math.min(255,Math.round(packed[i]*(1+wear*(.004*grain-.005*streak-.075*splash-drip[x]-lip))));
+      }
+    }
+  }
   const texture = new THREE.DataTexture(packed, W, W, THREE.RGBAFormat);
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping; texture.anisotropy = 16; texture.generateMipmaps = true; texture.minFilter = THREE.LinearMipmapLinearFilter; texture.magFilter = THREE.LinearFilter;
   texture.repeat.set(0.5, 0.5); texture.needsUpdate = true;
@@ -313,12 +350,13 @@ export function facadeTexture(style, wallColour, part, seed, finish = '') {
   for (let y = 0; y < R; y++) for (let x = 0; x < R; x++) {
     const i = (y * R + x) * 4, dx = (at(x + 1, y) - at(x - 1, y)) / 255 * 3.2, dy = (at(x, y + 1) - at(x, y - 1)) / 255 * 3.2, len = Math.hypot(dx, dy, 1), isGlass = height[i] < 80;
     nimg.data[i] = (-dx / len * 0.5 + 0.5) * 255; nimg.data[i + 1] = (-dy / len * 0.5 + 0.5) * 255; nimg.data[i + 2] = (1 / len * 0.5 + 0.5) * 255; nimg.data[i + 3] = 255;
-    rimg.data[i] = 255; rimg.data[i + 1] = isGlass ? 34 : 236; rimg.data[i + 2] = 0; rimg.data[i + 3] = 255;
+    rimg.data[i] = 255; rimg.data[i + 1] = isGlass ? 34 : 236 + (wear && height[i]===128 ? (packed[4*(2*y*W+2*x)+3]-225)*.07 : 0); rimg.data[i + 2] = 0; rimg.data[i + 3] = 255;
     if (isGlass) { mimg.data[i] = mimg.data[i + 1] = mimg.data[i + 2] = 255; }       // the glass of all four bays (their windows can differ)
   }
   for (let j = 3; j < mimg.data.length; j += 4) mimg.data[j] = 255;
   nctx.putImageData(nimg, 0, 0); rctx.putImageData(rimg, 0, 0); mctx.putImageData(mimg, 0, 0);
-  const plain = cv => { const tx = new THREE.CanvasTexture(cv); tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.anisotropy = 8; tx.repeat.set(0.5, 0.5); return tx; };
+  // Match the top-down UVs of the colour DataTexture and the lit mask.
+  const plain = cv => { const tx = new THREE.CanvasTexture(cv); tx.flipY = false; tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.anisotropy = 8; tx.repeat.set(0.5, 0.5); return tx; };
   // The relief of a wall does not depend on its colour, so walls of the same kind share one pair of relief pictures however many colours they come in
   // (each colour used to carry its own copy: about a third of all the picture memory of a town).
   { const rk = `${style}|${part}|${finish}`; let shared = RELIEF.get(rk); if (!shared) RELIEF.set(rk, shared = { normal: plain(normalCanvas), rough: plain(roughCanvas) });
@@ -360,6 +398,13 @@ export function roofTexture(style, color, seed = 1) {
         else if (joints) { ctx.fillStyle = 'rgba(255,255,255,0.62)'; ctx.fillRect(ox + 5, y, 1.3, 16); ctx.fillRect(ox + 11, y, 1.3, 16); ctx.fillRect(ox + 5, y + 12, 7, 1.6); }
         H.fillStyle = 'rgba(0,0,0,0.45)'; H.fillRect(ox, y, 2, 16); H.fillStyle = 'rgba(255,255,255,0.25)'; H.fillRect(ox + 6, y, 5, 16);                              // rounded ridges
       }
+    }
+  } else if (style === 'kokera') { // very thin staggered wooden shingles, not masonry or tile ribs; procedural texture
+    for(let row=0,y=0;y<S;row++,y+=4){
+      const g=H.createLinearGradient(0,y,0,y+4);g.addColorStop(0,'#a0a0a0');g.addColorStop(.9,'#777777');g.addColorStop(1,'#626262');H.fillStyle=g;H.fillRect(0,y,S,4);
+      for(let x=row%2?-5:0;x<S;x+=10){ctx.fillStyle=shade(color,(random()-.5)*.1);ctx.fillRect(x,y,9.85,3.75);
+        ctx.fillStyle='rgba(0,0,0,.09)';ctx.fillRect(x,y+3.5,10,.5);
+        ctx.fillStyle='rgba(255,255,255,.035)';ctx.fillRect(x+1+random()*7,y+.5,.35,2.9);}
     }
   } else if (style === 'slate') {                                                                // small slates in staggered courses
     for (let r = 0, y = 0; y < S; y += 8, r++) for (let x = r % 2 ? -6 : 0; x < S; x += 12) { ctx.fillStyle = shade(color, (random() - 0.5) * 0.16); ctx.fillRect(x, y, 11.4, 7.4); H.fillStyle = '#b0b0b0'; H.fillRect(x, y + 1, 11, 6.5); }
@@ -596,7 +641,22 @@ export function rippleNormal(seed = 9) {
 }
 
 // stonework (revetments and stone steps)
-export function stoneTexture(color, seed = 31) {
+// Fold grain into the existing colour tile once. The two wrapping octaves
+// have no directional lighting baked in and keep the original joint spacing.
+function grain(ctx, size, kind) {
+  const field = atob(mineralGrain[kind]), n = Math.sqrt(field.length);
+  const image = ctx.getImageData(0, 0, size, size), data = image.data;
+  for (let y=0; y<size; y++) for (let x=0; x<size; x++) {
+    const u=Math.floor(x*n/size), v=Math.floor(y*n/size);
+    const a=field.charCodeAt(v*n+u)-128;
+    const b=field.charCodeAt((2*u%n)*n+(n-1-2*v%n))-128;
+    const offset=.8*a+.45*b, i=4*(y*size+x);
+    for (let k=i; k<i+3; k++) data[k]+=offset;
+  }
+  ctx.putImageData(image,0,0);
+}
+
+export function stoneTexture(color, seed = 31, detailed = false) {
   const S = 128, c = canvas(S), ctx = c.getContext('2d'), random = rng(seed);
   ctx.fillStyle = shade(color, -0.35); ctx.fillRect(0, 0, S, S);
   for (let row = 0; row < 4; row++) for (let x = -20 + (row % 2) * 18; x < S;) {
@@ -607,7 +667,22 @@ export function stoneTexture(color, seed = 31) {
     x += w;
   }
   speckle(ctx, S, S, random, 0.08, 300);
+  if (detailed) grain(ctx,S,'stone');
   return toTexture(c);
+}
+
+// A joint belongs to the masonry mesh. Do not draw a second grid on it.
+export function rockTexture(damp=false){
+  const size=512, {color,bump}=granite(size,damp);
+  const picture=pixels=>{
+    const tile=canvas(size);
+    tile.getContext('2d').putImageData(new ImageData(pixels,size,size),0,0);
+    return tile;
+  };
+  const tex=toTexture(picture(color));
+  tex.userData.normal=reliefNormal(picture(bump),2.18);
+  tex.userData.normal.flipY=false;
+  return tex;
 }
 
 // The stone wall of a castle (ishigaki): big dressed stones of uneven size fitted in rough courses, small stones wedged into the gaps, deep joints,
@@ -804,9 +879,19 @@ export function groundPattern(kind, base, joint, seed = 5, S = 64, relief = fals
     speckle(ctx, S, S, random, relief ? .092 : .05, 160 * k * k);
   } else if (kind === 'steps') {
     ctx.fillStyle = joint; for (let y = 0; y < S; y += 8 * k) ctx.fillRect(0, y, S, 2 * k);
+  } else if (kind === 'grass' && relief) {
+    // The old coarse, high contrast squares survived the close-up pass.
+    // Use low-contrast fibres and reserve most contrast for the scan.
+    for(let i=0;i<420*k*k;i++){
+      const x=random()*S,y=random()*S;
+      ctx.fillStyle=random()>.52?'rgba(26,63,31,.053)':'rgba(228,226,151,.044)';
+      ctx.fillRect(x,y,.6*k,1.3*k);
+    }
   } else if (kind === 'grass') {
     for (let i = 0; i < 260 * k * k; i++) { ctx.fillStyle = random() < 0.5 ? 'rgba(40,90,30,0.16)' : 'rgba(210,235,150,0.14)'; ctx.fillRect(random() * S, random() * S, 2, 3); }
   } else speckle(ctx, S, S, random, kind === 'asphalt' ? 0.07 : 0.06, 240 * k * k);
+  if (relief && (kind==='paving' || kind==='soil' || kind==='gravel'))
+    grain(ctx,S,kind==='paving' ? 'stone' : kind);
   return c;
 }
 
@@ -876,7 +961,16 @@ function mix(a, b, t) {
 }
 
 // Bark: long uneven vertical ridges and furrows, with a few knots. Grey, because the trunk's own colour comes from the mesh.
-export function barkTexture(seed = 23) {
+export function barkTexture(seed = 23, detailed = false) {
+  if(detailed){
+    const c=canvas(256),ctx=c.getContext('2d'),a=ctx.createImageData(256,256),raw=atob(barkRelief);
+    for(let i=0;i<raw.length;i++){
+      const v=raw.charCodeAt(i),j=i*4;
+      a.data[j]=v+3;a.data[j+1]=v;a.data[j+2]=v-4;a.data[j+3]=255;
+    }
+    ctx.putImageData(a,0,0);
+    const t=toTexture(c);t.repeat.set(2,1.5);return t;
+  }
   const S = 128, c = canvas(S), ctx = c.getContext('2d'), random = rng(seed);
   ctx.fillStyle = '#f2f2f2'; ctx.fillRect(0, 0, S, S);
   for (let i = 0; i < 70; i++) {
@@ -1034,12 +1128,20 @@ export function lanternTexture(front = '', back = '', base = '#c2311f') {
   const W = 2048, H = 1024, c = document.createElement('canvas'); c.width = W; c.height = H; const ctx = c.getContext('2d');
   const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, shade(base, -0.16)); g.addColorStop(0.3, shade(base, 0.05)); g.addColorStop(0.7, base); g.addColorStop(1, shade(base, -0.24));
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  for (let y = 6; y < H; y += 12) { ctx.fillStyle = 'rgba(40,0,0,0.26)'; ctx.fillRect(0, y, W, 2); ctx.fillStyle = 'rgba(255,190,150,0.10)'; ctx.fillRect(0, y + 2, W, 2); }      // the ribs
-  for (let x = 0; x < W; x += W / 24) { ctx.fillStyle = 'rgba(40,0,0,0.10)'; ctx.fillRect(x, 0, 2, H); }                                                                          // the joins of the paper
-  const write = (text, u) => { const chars = [...text]; if (!chars.length) return; const top = H * 0.09, cell = H * 0.82 / chars.length, size = Math.min(cell * 0.96, 440), wide = Math.min(1.3, Math.max(0.85, 330 / size));
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `700 ${size * 0.9}px "Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","Noto Sans CJK JP","Noto Sans JP",sans-serif`;
-    chars.forEach((ch, i) => { ctx.save(); ctx.translate(W * u, top + cell * (i + 0.5)); ctx.scale(wide, cell / size * 0.98); ctx.lineJoin = 'round'; ctx.strokeStyle = '#120d0b'; ctx.lineWidth = size * 0.022; ctx.strokeText(ch, 0, 0); ctx.fillStyle = '#120d0b'; ctx.fillText(ch, 0, 0); ctx.restore(); }); };
-  write(front, 0.25); write(back, 0.75);
+  // Paint the bold Edo-lettering-like silhouette first. Ribs, paper joins
+  // and the wash of the ink run THROUGH the letters rather than behind them.
+  paintLanternInscription(ctx,front,0.25,W,H); paintLanternInscription(ctx,back,0.75,W,H);
+  const random=rng(front.length*271+back.length*97+base.charCodeAt(3));
+  for(let i=0;i<4600;i++){
+    const x=random()*W,y=random()*H;
+    ctx.fillStyle=i%3===0?'rgba(246,222,183,0.09)':'rgba(23,10,8,0.07)';
+    ctx.fillRect(x,y,.8+random()*2.2,.65+random()*.9);
+  }
+  for(let x=0;x<W;x+=W/24){ctx.fillStyle='rgba(33,10,6,0.13)';ctx.fillRect(x,0,1.4,H);ctx.fillStyle='rgba(230,174,138,0.055)';ctx.fillRect(x+1.4,0,1.6,H);}
+  for(let y=6;y<H;y+=12){
+    ctx.fillStyle='rgba(31,8,4,0.25)';ctx.fillRect(0,y,W,2);
+    ctx.fillStyle='rgba(240,185,145,0.10)';ctx.fillRect(0,y+2,W,1.8);
+  }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8; return t;
 }
 
@@ -1112,7 +1214,7 @@ export function mirrorGlassTexture(base = '#9fb4c2') {
       ctx.fillStyle = 'rgba(18,32,44,0.30)'; ctx.fillRect(x, y + B * 0.78, B, B * 0.22);
       ctx.fillStyle = 'rgba(14,26,36,0.6)'; ctx.fillRect(x, y, B, 2); ctx.fillRect(x, y + B * 0.78, B, 1.5); for (const mx of [0, B / 3, 2 * B / 3]) ctx.fillRect(x + mx, y, 1.6, B);
       ctx.fillStyle = 'rgba(255,255,255,0.22)'; ctx.fillRect(x + 2, y + 2, B, 1); } }
-  const make = cv => { const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(0.25, 0.25); t.anisotropy = 8; return t; };
+  const make = cv => { const t = new THREE.CanvasTexture(cv); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(0.25, 0.25); t.anisotropy = 8; return t; };
   const map = make(c); map.userData.lights = make(n); return map;
 }
 
@@ -1129,14 +1231,17 @@ export function castConcreteTexture(base = '#b9b5ab') {
 
 // Four branching sprays in a single atlas. Greyscale preserves seasonal tints.
 export function sprigAtlas(){
-  const c=canvas(512), ctx=c.getContext('2d'), random=rng(6529);
-  for(let variant=0;variant<4;variant++){
+  const c=canvas(1024), ctx=c.getContext('2d'), random=rng(6529);
+  for(let variant=0;variant<16;variant++){
     ctx.save();
-    ctx.translate((variant%2)*256+128,Math.floor(variant/2)*256+128);
+    ctx.translate((variant%4)*256+128,Math.floor(variant/4)*256+128);
+    const maple=variant===4||variant===5,fan=variant===6||variant===7;
+    const evergreen=variant>=8&&variant<12,willow=variant===12||variant===13,bloom=variant>=14;
     ctx.beginPath();ctx.rect(-125,-125,250,250);ctx.clip();
     function blade(x,y,angle,len){
       ctx.save();ctx.translate(x,y);ctx.rotate(angle);
-      const tone=179+Math.floor(random()*76),r=len*(.14+variant*.022);
+      const tone=173+Math.floor(random()*82);
+      const r=len*(evergreen?.065:willow?.091:maple?.37:fan?.42:.155+(variant%4)*.023);
       const grad=ctx.createLinearGradient(0,-r,0,r);
       for(const [d,v] of [[0,.89],[.48,1],[.54,.80],[1,.94]]){
         const k=Math.round(tone*v);
@@ -1144,19 +1249,47 @@ export function sprigAtlas(){
       }
       ctx.fillStyle=grad;
       ctx.beginPath();ctx.moveTo(0,0);
-      ctx.bezierCurveTo(len*.24,-r*1.36,len*.55,-r,len,-r*.26);
-      ctx.quadraticCurveTo(len*.44,1.74*r,0,0);ctx.fill();
+      if(maple){
+        for(let k=-3;k<=3;k++){
+          const a=k*.52,d=len*(.89-.095*Math.abs(k));
+          ctx.lineTo(len*.27+Math.cos(a)*d,Math.sin(a)*d);
+          ctx.lineTo(len*.27+Math.cos(a+.26)*d*.38,Math.sin(a+.26)*d*.38);
+        }
+      } else if(fan){
+        ctx.quadraticCurveTo(len*.5,-.1*r,len*.73,-r*1.3);
+        ctx.bezierCurveTo(len,-r,len*1.1,-r*.6,len*.94,-r*.15);
+        ctx.lineTo(len*.74,0);ctx.lineTo(len,.12*r);
+        ctx.quadraticCurveTo(len,r,len*.76,r*1.3);
+        ctx.quadraticCurveTo(len*.58,.2*r,0,0);
+      } else if(bloom){
+        for(let k=0;k<5;k++){
+          ctx.save();ctx.translate(len*.5,0);ctx.rotate(k*Math.PI*.4);
+          ctx.moveTo(0,0);ctx.ellipse(len*.19,0,len*.26,len*.184,0,0,Math.PI*2);ctx.restore();
+        }
+      } else {
+        ctx.bezierCurveTo(len*.24,-r*1.36,len*.55,-r,len,-r*.26);
+        ctx.quadraticCurveTo(len*.44,1.74*r,0,0);
+      }
+      ctx.closePath();ctx.fill();
+      if(bloom){
+        ctx.fillStyle='rgba(222,170,134,.88)';ctx.beginPath();ctx.arc(len*.5,0,len*.108,0,Math.PI*2);ctx.fill();
+      }
       ctx.restore();
     }
-    for(let k=0;k<11;k++){
-      const a=(k-5)*.4+(random()-.5)*.31, x=(random()-.5)*30,y=34+random()*28;
+    const blades=evergreen?32:bloom?19:15;
+    const stems=evergreen?15:bloom?14:11;
+    for(let k=0;k<stems;k++){
+      const offset=(k/(stems-1)-.5)*2;
+      const a=offset*(willow?.53:evergreen?1.43:1.93)+(random()-.5)*.31;
+      const x=(random()-.5)*30+(willow?offset*44:0),y=34+random()*28;
       const dx=Math.sin(a),dy=-Math.cos(a);
-      const reach=(86+random()*35)*(1-.045*Math.abs(k-5));
+      const reach=(willow?134+random()*17:106+random()*28)*(1-(willow?.07:.31)*Math.abs(offset));
       ctx.strokeStyle='#8b8272';ctx.lineWidth=1.55;ctx.beginPath();
       ctx.moveTo(0,84);ctx.lineTo(x,y);ctx.lineTo(x+dx*reach,y+dy*reach);ctx.stroke();
-      for(let j=0;j<14;j++){
-        const t=reach*(.12+.063*j),side=j%2?1:-1;
-        blade(x+t*dx,y+t*dy,a-Math.PI/2+side*(.61+random()*.6),18+random()*18);
+      for(let j=0;j<blades;j++){
+        const t=reach*(.105+.865*j/blades),side=j%2?1:-1;
+        const len=evergreen?14+random()*16:willow?33+random()*24:bloom?14+random()*16:17+random()*17;
+        blade(x+t*dx,y+t*dy,a-Math.PI/2+side*((willow?.16:.51)+random()*.65),len);
       }
       blade(x+dx*reach,y+dy*reach,a-Math.PI/2,24);
     }

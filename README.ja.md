@@ -1,11 +1,11 @@
 <p align="center"><img src="docs/logo/hakoniwa-city.svg" alt="HakoniwaCity" width="640"></p>
 
-<h1 align="center">HakoniwaCity 0.3.0</h1>
+<h1 align="center">HakoniwaCity 0.4.0</h1>
 
 <p align="center">
   <b>地名を入れるだけ。自分のキャラクターで走り回れる 3D の町ができる。</b><br>
-  OpenStreetMap にある場所なら、どこでも、歩く・走る・跳ぶことのできる世界になります。ブラウザだけで動きます。<br>
-  HTML 1 つ。インストールも、ビルドも、AI も要りません。
+  OpenStreetMapの道路や建物から、ブラウザで探索できる街を生成します。外部の生成AIは不要です。<br>
+  <a href="https://takafumina.itch.io/hakoniwacity">itch.ioで遊ぶ</a> ・ <a href="https://github.com/ntakafumi/hakoniwa-city/releases">プレイ版をダウンロード</a>
 </p>
 
 <p align="center"><a href="README.md">English</a> | <b>日本語</b></p>
@@ -18,32 +18,52 @@
   <a href="https://colab.research.google.com/github/ntakafumi/hakoniwa-city/blob/main/colab/HakoniwaCity_Colab.ipynb"><img alt="Open In Colab" src="https://colab.research.google.com/assets/colab-badge.svg"></a>
 </p>
 
-<p align="center"><img src="docs/media/journey-030.webp" width="720" alt="高円寺の路地から上空へ。鎌倉高校前を走る電車を追い、浜辺にいるたかにゃんに近づく。夜の東京タワーを経て路地に戻る。"></p>
+<p align="center"><a href="docs/media/040/visit.mp4?raw=true"><img src="docs/media/040/visit.webp" width="100%" alt="好きな場所を、好きなキャラクターと旅しよう。"></a></p>
 
-[高円寺の路地から鎌倉高校前の海へ。たかにゃんと街を巡る（47秒、MP4）](docs/media/journey-030.mp4)
+<p align="center"><a href="docs/media/040/visit.mp4?raw=true"><b>0.4.0 の紹介映像を見る（約31秒、無音のMP4）</b></a> · <a href="https://takafumina.itch.io/hakoniwacity">ブラウザで遊ぶ</a></p>
 
-0.3.0 のブラウザ画面を一定の時間刻みで収録しました。
-カメラの動きと電車の通過時刻は撮影用に設定し、キャラクターは通常のキー入力で動かしています。
-車両や建物の細部には推定が含まれ、映像の再生速度から実機の描画性能は判断できません。
-たかにゃんのモデルは GitHub 版には含まれません。
+## たかにゃんと高円寺を歩く
 
-| [![鎌倉高校前の海と電車](docs/media/journey-train.jpg)](docs/media/journey-train.jpg) | [![夕暮れの浜辺](docs/media/journey-sea.jpg)](docs/media/journey-sea.jpg) |
-|---|---|
-| [![高円寺の昼](docs/media/koenji-030-run.jpg)](docs/media/koenji-030-run.jpg) | [![雪の路地](docs/media/journey-snow.jpg)](docs/media/journey-snow.jpg) |
-| [![雨の高円寺](docs/media/journey-rain.jpg)](docs/media/journey-rain.jpg) | [![夜の東京タワー](docs/media/journey-tower.jpg)](docs/media/journey-tower.jpg) |
+「日本語」から「雨上がりの高円寺」を選び、たかにゃんで始めてください。
+WASD で歩き、Shift を押しながら走り、Space でジャンプできます。
+手持ちの GLB を選ぶと、自分のキャラクターで同じ道を歩けます。
 
-OpenFreeMap © OpenMapTiles · [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)  
-国土地理院の標高タイル DEM10B、DEM5A を加工。
-高円寺では PLATEAU（杉並区・中野区、2025年）、PLATEAU-Ortho（国土地理院、2023年）、東京都区部点群データを加工 ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) · [出典と加工内容](docs/REGIONAL.ja.md)  
-Takanyan © Takafumi Nakanishi
+店先で足を止めたら、[近くの建物の高さを調べてみてください](docs/SPATIAL-STUDY.ja.md)。
+地図に記録された高さと、HakoniwaCity が推定した高さを区別できます。
 
-## 0.3.0 の街並み
+<table>
+  <tr>
+    <td width="50%"><a href="docs/media/040/lane.webp"><img src="docs/media/040/lane.webp" width="100%" alt="高円寺の商店街を歩く"></a><br><sub>高円寺の商店街を歩く</sub></td>
+    <td width="50%"><a href="docs/media/040/train.webp"><img src="docs/media/040/train.webp" width="100%" alt="鎌倉高校前で海を背に電車が通る"></a><br><sub>鎌倉高校前で海を背に電車が通る</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="docs/media/040/gate.webp"><img src="docs/media/040/gate.webp" width="100%" alt="浅草寺の宝蔵門を見上げる"></a><br><sub>浅草寺の宝蔵門を見上げる</sub></td>
+    <td width="50%"><a href="docs/media/040/kyoto.webp"><img src="docs/media/040/kyoto.webp" width="100%" alt="清水寺の屋根と山の斜面を空から見る"></a><br><sub>清水寺の屋根と山の斜面を空から見る</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="docs/media/040/descent.webp"><img src="docs/media/040/descent.webp" width="100%" alt="宮島の上空から厳島神社の回廊へ"></a><br><sub>宮島の上空から厳島神社の回廊へ</sub></td>
+    <td width="50%"><a href="docs/media/040/rise.webp"><img src="docs/media/040/rise.webp" width="100%" alt="高円寺の路地から街を見渡す高さへ"></a><br><sub>高円寺の路地から街を見渡す高さへ</sub></td>
+  </tr>
+</table>
 
-最初に [dist/hakoniwa.html](dist/hakoniwa.html) をブラウザで開き、「サンプル（架空の町）」を選ぶと、地図を検索せずに操作を試せます。
-初期状態では棒人間を操作します。
-「キャラクター GLB」で自分のモデルを選び、WASD で歩き、Shift を押しながら走り、スペースキーでジャンプできます。
-街の生成に生成 AI は使いません。
-起動時の Three.js の読み込みと、実在の場所の検索や地図の取得にはインターネット接続が必要です。
+映像は0.4.0のブラウザ版で、カメラの動きと電車の通過時刻を指定し、一定の時間刻みで収録しました。
+建物の細部や車両は地図をもとにした再現で、実際の外観や運行とは異なります。
+実際の描画速度は端末や街の密度で変わり、リアル画質で30fpsを下回る場合があります。
+
+<sub>Takanyan © Takafumi Nakanishi · Taka motion adapted for Takanyan (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>)<br>
+OpenFreeMap © OpenMapTiles · <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> · Processed <a href="https://maps.gsi.go.jp/development/ichiran.html">GSI Japan elevation tiles</a><br>
+Adapted PLATEAU 2025 (Suginami, Nakano, Taito, Kyoto), PLATEAU-Ortho 2023, Tokyo Metropolitan Government point clouds and street trees (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>) · <a href="docs/media/040/SOURCES.txt">出典</a></sub>
+
+## 0.4.0 の起動方法
+
+- [itch.io](https://takafumina.itch.io/hakoniwacity) ではブラウザから直接遊べます。
+- [GitHub Releases](https://github.com/ntakafumi/hakoniwa-city/releases) では、たかにゃんと地図を収録した単体ファイル `HakoniwaCity-0.4.0.html`（約106 MB）を選び、Chromeで開いてください。一部のライブラリの読み込みと地名検索にはインターネット接続が必要です。
+- `HakoniwaCity-0.4.0.zip` はitch.ioと共通のWeb配信用です。手元で試す場合はHTTPサーバーが必要です。
+- ソースにある `dist/hakoniwa.html` は開発用です。たかにゃんのモデルは含みません。標準人型または手持ちのGLBをお使いください。
+
+たかにゃん © Takafumi Nakanishi はプレイ・テスト・研究に利用できます。素材や、たかにゃんを含むZIP・単体HTMLの再配布は禁止です。共有には[公式ページ](https://takafumina.itch.io/hakoniwacity)のURLをお使いください。公式の紹介画像・動画はそのまま、ご自身のプレイ画像・動画も出典付きで共有できます。詳しくは[たかにゃん利用条件](TAKANYAN-LICENSE.md)をご覧ください。
+
+## 地図から街をつくる仕組み
 
 街を歩くときは「画面の仕上げ」で「リアル」を選び、「高画質固定」をオフにしておくことをおすすめします。
 「建築の高精細化」を使うと、道路に面した窓や勝手口に奥行きがつき、店先には業種に合わせた照明や陳列棚が現れます。
@@ -73,26 +93,6 @@ Takanyan © Takafumi Nakanishi
 反映した棟数は画面の統計に、建物ごとのOSMのウェイIDと採用した項目はシーンJSONの `osmWay` と `mappedFields` に記録します。
 「高画質固定」は画面の縦横をそれぞれCSSピクセル数の2倍で描画し、自動軽量化を止めるため、GPUの負荷が高くなります。
 
-<details><summary>以前の商店街の写真を見る（0.2.0）</summary>
-
-<table>
-  <tr>
-    <td width="33%"><img src="docs/media/shot-street.jpg" alt="昼の商店街の角。格子戸の酒店と茶舗、上の階のベランダ、自動販売機、ガードレール、街路樹"><br><sub>住んでいる人の位置から見た商店街</sub></td>
-    <td width="33%"><img src="docs/media/shot-shopfront.jpg" alt="しま模様の日よけのある和菓子屋。引き戸の奥に棚とカウンターが見える"><br><sub>戸の奥には部屋があります(棚、カウンター、品物)</sub></td>
-    <td width="33%"><img src="docs/media/shot-dusk-shop.jpg" alt="夕暮れ、格子の奥に灯りのともったそば屋"><br><sub>夕暮れには部屋に灯りがともります</sub></td>
-  </tr>
-</table>
-
-</details>
-
-<details><summary>以前の映像を観る（鎌倉高校前、0.1.0）</summary>
-
-<p align="center"><img src="docs/media/hero.webp" width="100%" alt="夕方、猫耳のキャラクターが浜を走る。カメラが切れ目なく引いて上がり、海岸と線路と町の全体、水平線まで続く海が見える"></p>
-
-<p align="center"><sub>切れ目のない 1 カットです。浜を走るキャラクターから、海岸の全体へ。江ノ電の鎌倉高校前です。OpenStreetMap のデータから作りました(OpenFreeMap © OpenMapTiles、データは OpenStreetMap、© OpenStreetMap contributors。標高は手で簡略化し、街路樹は 0 にしています)。カメラの動きは撮影用に決めたものですが、キャラクターは、みなさんが使うのと同じ W / Shift / Space の入力で動いています。<a href="docs/media/hakoniwa-demo.mp4">動画の全体、54 秒 (MP4)</a></sub></p>
-
-</details>
-
 ## 映像ではありません。遊べる場所です。
 
 地図をきれいな景色にする道具はたくさんあります。HakoniwaCity は、地図を **自分のキャラクターが入っていける場所** にします。
@@ -104,69 +104,38 @@ Takanyan © Takafumi Nakanishi
 - **光は自分で決める。** 時刻、天気、季節を選び、写真モードで撮影できます。「リアル」や「アニメふう」などの仕上げを切り替えられます。
 - **自分で変えられる。** 町は手で直せる JSON の設計図、見た目はプリセットのファイル、プログラムは小さなライブラリです。もっと磨きたいときは、AI に渡す一式をそのままコーディングできる AI に渡せます。
 
-## 0.3.0 の写真10枚
+## 0.4.0 で巡る六つの場所
 
 <table>
   <tr>
-    <td><img src="docs/media/shot-kamakura-crossing.jpg" alt="鎌倉高校前の踏切を通過する夕方の電車"><br><sub>鎌倉高校前の踏切を通過する夕方の電車</sub></td>
-    <td><img src="docs/media/shot-kamakura-shore.jpg" alt="夕日を背に、波打ち際に立つたかにゃん"><br><sub>夕日を背に、波打ち際に立つたかにゃん</sub></td>
+    <td width="50%"><a href="docs/media/040/runner.jpg"><img src="docs/media/040/runner.jpg" width="100%" alt="上野の木陰を走るたかにゃん"></a><br><sub>上野の木陰を走るたかにゃん</sub></td>
+    <td width="50%"><a href="docs/media/040/rain.jpg"><img src="docs/media/040/rain.jpg" width="100%" alt="雨上がりの高円寺"></a><br><sub>雨上がりの高円寺</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/shot-onomichi.jpg" alt="尾道の線路から千光寺山へ続く坂道"><br><sub>尾道の線路から千光寺山へ続く坂道</sub></td>
-    <td><img src="docs/media/shot-overview.jpg" alt="サンプルの町を流れる川と橋"><br><sub>サンプルの町を流れる川と橋</sub></td>
+    <td width="50%"><a href="docs/media/040/gate.jpg"><img src="docs/media/040/gate.jpg" width="100%" alt="浅草の宝蔵門"></a><br><sub>浅草の宝蔵門</sub></td>
+    <td width="50%"><a href="docs/media/040/blossom.jpg"><img src="docs/media/040/blossom.jpg" width="100%" alt="門前の広場と桜"></a><br><sub>門前の広場と桜</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/shot-run.jpg" alt="横断歩道を駆け抜けるたかにゃん"><br><sub>横断歩道を駆け抜けるたかにゃん</sub></td>
-    <td><img src="docs/media/shot-anime.jpg" alt="輪郭線を付けたアニメふうの通り"><br><sub>輪郭線を付けたアニメふうの通り</sub></td>
+    <td width="50%"><a href="docs/media/040/temple.jpg"><img src="docs/media/040/temple.jpg" width="100%" alt="清水寺の舞台と屋根"></a><br><sub>清水寺の舞台と屋根</sub></td>
+    <td width="50%"><a href="docs/media/040/island.jpg"><img src="docs/media/040/island.jpg" width="100%" alt="海に面した厳島神社"></a><br><sub>海に面した厳島神社</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/shot-tokyo-tower.jpg" alt="夕焼けに照らされた東京タワー"><br><sub>夕焼けに照らされた東京タワー</sub></td>
-    <td><img src="docs/media/shot-himeji.jpg" alt="姫路城の天守と石垣"><br><sub>姫路城の天守と石垣</sub></td>
+    <td width="50%"><a href="docs/media/040/sea.jpg"><img src="docs/media/040/sea.jpg" width="100%" alt="鎌倉高校前の海と踏切"></a><br><sub>鎌倉高校前の海と踏切</sub></td>
+    <td width="50%"><a href="docs/media/040/crossing.jpg"><img src="docs/media/040/crossing.jpg" width="100%" alt="踏切で電車を待つたかにゃん"></a><br><sub>踏切で電車を待つたかにゃん</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/media/shot-evening.jpg" alt="夕暮れの踏切に立つたかにゃん"><br><sub>夕暮れの踏切に立つたかにゃん</sub></td>
-    <td><img src="docs/media/shot-night.jpg" alt="夜のサンプルの町にともる窓と街灯"><br><sub>夜のサンプルの町にともる窓と街灯</sub></td>
+    <td width="50%"><a href="docs/media/040/shops.jpg"><img src="docs/media/040/shops.jpg" width="100%" alt="店先の灯りと路面の反射"></a><br><sub>店先の灯りと路面の反射</sub></td>
+    <td width="50%"><a href="docs/media/040/skyline.jpg"><img src="docs/media/040/skyline.jpg" width="100%" alt="夕暮れの高円寺を上空から"></a><br><sub>夕暮れの高円寺を上空から</sub></td>
   </tr>
 </table>
-
-鎌倉高校前、尾道、東京タワー、姫路城の写真と動画には、OpenFreeMap が配信する地図（OpenFreeMap © OpenMapTiles、[© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)）と、[国土地理院の標高タイル](https://maps.gsi.go.jp/development/ichiran.html)を加工して使いました。
-このギャラリーのほかの場面は同梱の架空の町です。
-
-- 地図に含まれる建物の輪郭、道路、鉄道、水域などを使います。利用できる地域では、標高や建物の高さなどの情報も組み合わせます。
-- 屋根、窓、入口、看板、街路樹、電柱などは、プリセットのルールで「それらしく」補います。実物の再現ではありません。
-- 町には画像やモデルのファイルを使いません。自分で読み込むキャラクター以外は、すべてプログラムが描きます。
-
-## ひとりの走る姿から、街の全体まで
-
-近くで見れば、走り抜けられる作り込んだ 3D の通り。引いて見れば、ドローンで撮ったような街の眺め。HakoniwaCity はその両方を同じ町として持っているので、カメラは**切れ目なしに**行き来できます。下はどれも編集でつないだものではなく、ひと続きの 1 カットです。
-
-0.3.0 のブラウザ版で撮影した6本の動画です。
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/media/loop-crossing.webp" alt="鎌倉高校前の踏切で電車を待つ"><br><sub>鎌倉高校前の踏切で電車を待つ</sub></td>
-    <td width="50%"><img src="docs/media/loop-himeji.webp" alt="城内の小道から姫路城の天守へ"><br><sub>城内の小道から姫路城の天守へ</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/media/loop-tokyo-tower.webp" alt="通りを走り、東京タワーを見上げる"><br><sub>通りを走り、東京タワーを見上げる</sub></td>
-    <td><img src="docs/media/loop-descent.webp" alt="サンプルの町の上空から地上へ"><br><sub>サンプルの町の上空から地上へ</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/media/loop-run.webp" alt="たかにゃんが走ってジャンプ"><br><sub>たかにゃんが走ってジャンプ</sub></td>
-    <td><img src="docs/media/loop-night.webp" alt="夜の通りから街の上空へ"><br><sub>夜の通りから街の上空へ</sub></td>
-  </tr>
-</table>
-
-撮影用にカメラの動きと電車の通過時刻を設定し、たかにゃんはゲームと同じキー入力で動かしました。
-各動画は20 fpsで書き出した連続した1カットです。
 
 ## 絵 1 枚から、自分の主人公を連れてくる
 
 <table>
   <tr>
-    <td width="52%"><img src="docs/media/loop-run.webp" alt="眼鏡に黒い上着の猫耳のキャラクター「たかにゃん」が、通りのまん中をこちらへ走ってきて跳ぶ"></td>
+    <td width="52%"><img src="docs/media/040/jump.webp" alt="眼鏡に黒い上着の猫耳のキャラクター「たかにゃん」が、上野の木陰を走ってジャンプする"></td>
     <td>
-      ここに出てくるキャラクターは、すべて <b>たかにゃん</b> です。もとは <b>1 枚の 2D の絵</b>でした。<br><br>
+      ここに出てくるキャラクターは、すべて <b>たかにゃん</b> です。自分で描いたキャラクターにも交代できます。<br><br>
       <a href="https://takafumina.itch.io/image2playable"><b>Image2Playable のブラウザ版</b></a>では、正面の全身イラスト1枚か四面図から、動きの付いたGLBを作れます。<a href="https://github.com/ntakafumi/ImageToPlayable">Colab 版</a>もあります。<br><br>
       HakoniwaCity は、そのキャラクターが走り回るための世界です。
     </td>
@@ -185,22 +154,18 @@ Takanyan © Takafumi Nakanishi
 アニメーションが入っていない GLB でも、移動やジャンプはできます。
 その場合、キャラクターは読み込んだときの姿勢のまま移動します。
 
-たかにゃんのモデルのファイルそのものは、このリポジトリには入っていません。Image2Playable で作ったキャラクターを公開する前に、Image2Playable のライセンスの注意を読んでください。
+0.4.0共通プレイ配布物にはたかにゃんのモデルを同梱します（[個別利用条件](TAKANYAN-LICENSE.md)、MIT対象外）。Image2Playable で作ったキャラクターを公開する前に、Image2Playable のライセンスの注意を読んでください。
 
 HakoniwaCity が役に立ったら、スターを付けてもらえると、ほかの人が見つけやすくなります。
 
-## 1 分ではじめる(インストールなし)
+## 好きな場所を検索する
 
-<img src="docs/media/ui-ja.jpg" alt="画面: 左に、場所の入力・見た目の設定・遊ぶためのボタンが並ぶパネル。残りいっぱいに町" width="100%">
+<img src="docs/media/040/settings-ja.jpg" alt="上野で開いた場所の検索パネル" width="100%">
 
-1. **ファイルを手に入れる。** GitHub のページで **Code → Download ZIP** を押し、ZIP を展開します。(`git clone --branch main --single-branch https://github.com/ntakafumi/hakoniwa-city.git` でも同じです。)
-2. **開く。** `dist/hakoniwa.html` をダブルクリックします。ブラウザで開きます(動作を確かめているのは、パソコンの Chrome です)。何もインストールされず、何もアップロードされません。
-3. **まず町を見る。** 「**サンプル(架空の町)**」を押します。数秒で、通りに立っています。
-4. **動く。** 絵を 1 回クリックしてから、矢印キーか W A S D で移動、**Shift** を押しながらで走る、**Space** でジャンプ。ドラッグで見回し、ホイールで寄り引き。
-5. **実在の場所で作る。** 「1. 場所」の欄に名前(駅、お寺、通りなど)を入れて「**検索**」を押し、候補を選んで「**箱庭をつくる**」を押します。インターネット接続が必要です。初めての場所は、地図が届くまで 1 分ほどかかることがあります。
-6. **自分の町にする。** 「**時刻**」のスライダーを夕方へ。天気と季節を変える。「**キャラクター GLB**」で自分のキャラクターにする。**P** キーで写真。
-
-何も出ない、動きが重いときは [動きが重いとき](#動きが重いとき) を見てください。データが無い場所では、その旨を表示して、あるものだけで作り続けます。
+1. 街を開いて「設定を開く」を押します。
+2. 「場所」で駅名や地名を検索し、候補を選んで「箱庭をつくる」を押します。
+3. 設定を閉じ、街の画面をクリックしてから WASD で移動します。
+4. 時刻や天気を変え、同じ通りの見え方を比べてみてください。
 
 ## ほかの入口
 
@@ -246,7 +211,7 @@ HakoniwaCity が役に立ったら、スターを付けてもらえると、ほ�
 - **名前の後ろに ⚠ が出るとき** は、ブラウザがGPUなしで描いています。ブラウザの設定で「ハードウェア アクセラレーション」をオンにしてください。
 - **それでも重いとき** は、範囲を 300〜400 m に狭め、水面の映り込みをオフにし、仕上げを「なし」にしてください。
 
-0.2.0 から通りにあるものが大きく増えたので(店の奥の部屋、ベランダ、屋上)、町は 0.1.0 の約 1.5 倍の重さです。変更の一覧は [CHANGELOG.md](CHANGELOG.md) にあります。
+変更の一覧は [変更履歴](CHANGELOG.md) にあります。
 
 ## 地図が町になるまで
 
@@ -355,10 +320,10 @@ HakoniwaCity は、これから続く仲間の最初の 1 つです。**Hakoniwa
 ## ライセンスと出典
 
 - **このプログラム**は [MIT License](LICENSE) です。著作権表示とライセンス文を残せば、利用・複製・改変・公開・販売ができ、商用の製品にも使えます。無保証です。
-- **第三者のソフトウェア**: three.js(MIT)。実行時に読み込むもので、同梱していません。
+- **第三者のソフトウェア**: 共通ZIPには three.js と fflate（MIT）を同梱します。開発用単体HTMLではthree.jsをCDNから読み込みます。
 - **看板の字**: SIL Open Font License 1.1 の 5 つの書体を、切りつめてプログラムに同梱しています([THIRD_PARTY_FONTS.md](THIRD_PARTY_FONTS.md))。
 - `docs/media/` と `docs/logo/` の**画像・動画・題字**は、作者がこのプログラムで作ったものです。題字と、町の眺めとしての画像・動画は、プログラムと同じ MIT License です。実在の場所の物は、そばに書いた出典の地図データから作っており、その出典表示が付いたままになります。
-- **たかにゃんは MIT License の対象外です。** 画像・動画に登場する猫耳のキャラクターは作者自身のキャラクターで、© Takafumi Nakanishi、すべての権利を留保します。HakoniwaCity を紹介する目的で、画像・動画をそのまま共有することはできます。キャラクターを切り抜く、描き直す、なぞる、モデルに起こす、自分の作品や商品に使う、このキャラクターを学習させるために画像を使う、といったことはできません。3D モデルはこのリポジトリに入っていません。
+- たかにゃん © Takafumi Nakanishi はプレイ・テスト・研究に利用できます。素材や、たかにゃんを含むZIP・単体HTMLの再配布は禁止です。共有には[公式ページ](https://takafumina.itch.io/hakoniwacity)のURLをお使いください。公式の紹介画像・動画はそのまま、ご自身のプレイ画像・動画も出典付きで共有できます。詳しくは[たかにゃん利用条件](TAKANYAN-LICENSE.md)をご覧ください。
 - **場所やシンボルの名前**(東京タワー、姫路城など)は、何を描いたかを示すためのものです。模型は公表された寸法から作った簡略なもので、その所有者・運営者とは関係がなく、公認を受けたものでもありません。
 - **地図・標高のデータ**は OpenStreetMap、OpenFreeMap / OpenMapTiles、国土地理院、Open-Meteo のもので、それぞれに条件があります。実在の場所から作った箱庭には、MIT ではなくそれらの条件がかかります。
 

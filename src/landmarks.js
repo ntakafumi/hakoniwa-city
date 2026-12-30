@@ -1,3 +1,5 @@
+import {siteMatch,offshoreParts} from './landmarks/site.js';
+import { localFrame } from './coordinates.js';
 // Landmarks: symbols everybody knows, built by hand where the general rules would get them wrong.
 //
 // Drawn from the map alone, Tokyo Tower was a stepped office block and stopped at 150 m; a castle keep is a box. A landmark that people know cannot
@@ -24,9 +26,9 @@ export function registerLandmarks(list) { for (const m of list) { const at = LAN
 export function listLandmarks() { return LANDMARKS.slice(); }
 
 // Where a latitude and longitude fall in a scene (east is +x, north is −z; the same sums as fetch.js).
-export function placeOf(scene, lat, lon) { const c = scene.center, la = c && (Array.isArray(c) ? c[0] : c.lat), lo = c && (Array.isArray(c) ? c[1] : c.lon ?? c.lng);   // (a map may give its centre as [lat, lon] or as { lat, lon }: read as a list only, the second form put every landmark into the town at no place at all)
-  if (!Number.isFinite(la) || !Number.isFinite(lo)) return null;
-  return [(lon - lo) * 111320 * Math.cos(la * Math.PI / 180), -(lat - la) * 111132]; }
+export function placeOf(scene, lat, lon) {
+  return localFrame(scene.center)?.toLocal(lat, lon) ?? null;
+}
 
 // A landmark may claim a bridge the map draws (`bridges: [{ lat, lon, style, ... }]` in its entry): the ordinary deck and railings are then left
 // off, and the landmark's builder makes the bridge. Called before the ordinary bridges are built.
@@ -43,14 +45,59 @@ export function buildLandmarks(tools) {
   for (const m of LANDMARKS) {
     const build = BUILDERS.get(m.kind), at = placeOf(scene, m.lat, m.lon);
     if (!build || !at || Math.abs(at[0]) > half - 10 || Math.abs(at[1]) > half - 10) continue;
+    const offshore=m.overSea&&offshoreParts(scene,info,m);
+    if(m.overSea&&!offshore)continue;
     const reach = m.replace?.radius ?? 30, near = info.filter(q => !replaced.has(q.i) && Math.hypot(q.x - at[0], q.z - at[1]) < reach);
     // The landmark stands where the map has it: on the tallest of the map buildings at its place (their shapes also give the way it faces).
-    const anchor = near.slice().sort((p, q) => (q.b.height || 0) - (p.b.height || 0))[0];
+    const found=siteMatch(scene,info,m);
+    if(m.matchPlan===true && (!found||replaced.has(found.anchor.i)||found.parts.some(q=>replaced.has(q.i))))continue;
+    const anchor = found ? found.anchor : near.slice().sort((p, q) => (q.b.height || 0) - (p.b.height || 0))[0];
     const site = { x: anchor ? anchor.x : at[0], z: anchor ? anchor.z : at[1], ux: anchor ? anchor.o.ux : 1, uz: anchor ? anchor.o.uz : 0, near, anchor };
+    if(m.overSea){
+      // The surveyed gate lies in the water. Do not snap it to a nearby
+      // building or consume a waterfront shop when the coast is clipped.
+      [site.x,site.z]=at;
+      site.near=offshore.filter(q=>!replaced.has(q.i));
+    }
+    if(found){
+      [site.x,site.z]=found.origin;
+      site.parts=found.parts;
+      site.near=[found.anchor,...found.parts];
+    }
     const mine = new Set();
-    try { tools.surface?.solids?.as?.('wall'); build(m, { ...tools, ...tools.finishFor?.(m), site, taken: replaced, replace: q => mine.add(q.i) });   /* taken: the map buildings other landmarks already stand on */ for (const i of mine) replaced.add(i); built.push(m.id); }
+    try { tools.surface?.solids?.as?.('wall'); const result=build(m, { ...tools, ...tools.finishFor?.(m), site, taken: replaced, replace: q => mine.add(q.i) });
+      if(result===false)continue;   /* taken: the map buildings other landmarks already stand on */ for (const i of mine) replaced.add(i); built.push(m.id);
+      if(tools.surface)(tools.surface.landmarkSites||=[]).push({x:site.x,z:site.z,height:m.height||25,
+        id:m.id, name:m.name, ...(Number.isFinite(site.datum)?{datum:site.datum}:{}), ...(m.survey?{survey:m.survey}:{}), ...(m.surveys?{surveys:m.surveys}:{}), ...(m.usage?{usage:m.usage}:{}), ...(m.marine?{marine:true}:{}), ...(m.entryDeck?{entryDeck:m.entryDeck}:{}), dimensions:m.published||null, modelHeight:m.marine?null:m.height??null, buildingIndices:[...mine], ...(site.rows?{rows:site.rows}:{}),...(site.entry||(found&&m.view?{view:m.view,facing:m.facing,names:m.names,...(m.approachPath?{approachPath:m.approachPath}:{})}:{})),
+        landmark:true,radius:Math.max(5,Math.min(22,reach*.75))});
+    }
     catch (error) { console.warn(`landmark ${m.id} was left to the map:`, error); }        // (what it had drawn so far stays; the map buildings stay too)
   }
   scene.landmarksBuilt = built;
+  // Export the association as plain data so an external experiment can
+  // inspect the same features without instantiating a renderer.
+  if(tools.surface?.landmarkSites?.length){
+    scene.modelRecords=tools.surface.landmarkSites.map(s=>({
+      id:s.id,name:s.name,dimensions:s.dimensions,modelHeight:s.modelHeight,buildingIndices:s.buildingIndices,
+      ...(s.rows?{rows:s.rows}:{}), ...(s.survey?{survey:s.survey}:{}), ...(s.surveys?{surveys:s.surveys}:{}), ...(s.usage?{usage:s.usage}:{})
+    }));
+    // Hand-modelled landmarks can use a surveyed roof even if the optional
+    // network layer is disabled. Carry the credit into photos and GLBs too.
+    const wards=new Set(scene.modelRecords.flatMap(m=>[m.survey?.city,...(m.surveys||[]).map(q=>q.city)]));
+    if(wards.has('13106')||wards.has('26100')){
+      const credits=scene.credits=[...(scene.credits||[])];
+      const link='https://www.mlit.go.jp/plateau/';
+      const licence='https://creativecommons.org/licenses/by/4.0/';
+      for(const [code,name] of [['13106','台東区'],['26100','京都市']]){
+        if(wards.has(code)&&!credits.some(c=>c.text?.includes('PLATEAU')&&c.text.includes(name)&&c.text.includes('2025')))
+          credits.push({text:'PLATEAU '+name+' 2025 (建物を加工 / adapted)',link});
+      }
+      if(scene.modelRecords.some(m=>m.survey?.profile?.datum==='front-court')&&!credits.some(c=>c.link?.endsWith('/tokyopc-23ku-2024'))){
+        credits.push({text:'東京都デジタルツイン実現プロジェクト 区部点群データ（東京都）屋根の断面を推定 / adapted',
+          link:'https://www.geospatial.jp/ckan/dataset/tokyopc-23ku-2024'});
+      }
+      if(!credits.some(c=>c.link===licence))credits.push({text:'CC BY 4.0',link:licence});
+    }
+  }else delete scene.modelRecords;
   return replaced;
 }

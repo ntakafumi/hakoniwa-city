@@ -73,6 +73,8 @@ const FRAGMENT = /* glsl */`
 precision highp float;
 varying vec3 vDirection;
 uniform float clearAir, naturalSky;
+uniform vec3 moonDirection;
+uniform float moonRadius, moonFraction;
 uniform vec3 topColor, horizonColor, groundColor, cloudColor, sunColor, sunDirection;
 uniform float cover, sunPower, stars, time, cloudRun, highCloud, duskScatter;
 ${CLOUD_GLSL}
@@ -88,10 +90,15 @@ void main() {
   float clarity = clearAir * (1.0-exp(-6.0*h));
   color = mix(color, mix(vec3(.044,.369,.842),vec3(.014,.156,.565),sqrt(h)), clarity);
   color = mix(color, groundColor, 1.0-smoothstep(-0.12, 0.0, d.y));
+  // Use direction differences for small celestial discs. acos(dot) loses
+  // precision at the centre, especially on mobile GPUs.
+  float pixelAngle=clamp(length(fwidth(d))*.56,.00015,.009);
+  float solarDisc=1.-smoothstep(.00465-pixelAngle,.00465+pixelAngle,length(d-sunDirection));
+  color+=sunColor*sunPower*solarDisc*9.*smoothstep(-.001,.018,sunDirection.y);
   // The sun: its disc and the glow around it.
   float s = max(dot(d, normalize(sunDirection)), 0.0);
   if(duskScatter>0.){
-    float low=1.-smoothstep(.18,.74,sunDirection.y);
+    float low=duskScatter*(1.-smoothstep(.18,.74,sunDirection.y));
     float haze=exp(-max(d.y,0.)*3.6)*smoothstep(-.08,.04,d.y);
     color=mix(color,vec3(.079,.176,.365),low*.47*(1.-s*s));
     color+=sunColor*vec3(.68,.29,.09)*haze*pow(s,5.)*low;
@@ -126,11 +133,31 @@ void main() {
         vec2 rel = g - (from + v * 0.85 * u); float along = dot(rel, -v), across = length(rel + v * along), tail = 0.32 * sin(u * 3.1416);
         float streak = exp(-across * across * 32000.0) * (1.0 - smoothstep(0.0, max(tail, 0.001), along)) * step(0.0, along);
         color += vec3(0.92, 0.96, 1.0) * streak * sin(u * 3.1416) * 1.3 * up.x * stars; } }
+    if (moonRadius<=0.) {
     vec3 m = normalize(sunDirection); float away = acos(clamp(dot(d, m), -1.0, 1.0)), size = 0.038;   // (v8.44: smaller — it was too big to be believed)            // the moon
     vec3 mx = normalize(cross(vec3(0.0, 1.0, 0.0), m)), my = cross(m, mx); vec2 q = vec2(dot(d, mx), dot(d, my)) / size;
     float disc = 1.0 - smoothstep(0.93, 1.0, length(q)) , limb = sqrt(max(0.0, 1.0 - dot(q, q))), seas = smoothstep(0.42, 0.62, cfBody(q * 1.5 + 3.0));
     color += vec3(0.62, 0.72, 1.0) * (exp(-away * away / 0.013) * 0.15 + exp(-pow((away - 0.40) / 0.045, 2.0)) * 0.010) * (1.0 - disc);
     color = mix(color, vec3(1.0, 0.96, 0.86) * (0.62 + 0.20 * limb) * (1.0 - 0.34 * seas), disc * step(away, 1.0));
+    }
+  }
+  if(moonRadius>0. && d.y>0. && moonDirection.y>0.0){
+    float away=length(d-moonDirection);
+    float horizon=smoothstep(0.,.09,moonDirection.y);
+    if(stars>0.)color+=vec3(.53,.65,.96)*.058*exp(-away*away*1190.)*moonFraction*horizon;
+    if(away<moonRadius+pixelAngle) {
+      vec3 pole=abs(moonDirection.y)<.99?vec3(0,1,0):vec3(1,0,0);
+      vec3 right=normalize(cross(pole,moonDirection)),up=cross(moonDirection,right);
+      vec2 uv=vec2(dot(d,right),dot(d,up))/moonRadius;
+      float z=sqrt(max(0.,1.-dot(uv,uv)));
+      vec3 n=normalize(uv.x*right+uv.y*up-z*moonDirection);
+      float phase=smoothstep(-.04,.08,dot(n,sunDirection));
+      float alpha=1.-smoothstep(moonRadius-pixelAngle,moonRadius+pixelAngle,away);
+      float albedo=1.-.22*smoothstep(.37,.65,cfBody(uv*1.5+3.));
+      vec3 light=vec3(1.24,1.17,1.08)*albedo*(.78+.22*z);
+      if(stars>0.)color=mix(color,mix(.72*color,light,phase),alpha*horizon);
+      else color+=.27*light*phase*alpha*horizon;
+    }
   }
   // Clouds live on a flat layer overhead and slide downwind (cloud-field.mjs: the same field throws their shadows on the ground).
   if (d.y > 0.015) {
@@ -177,17 +204,20 @@ function uniformsFor(weather, sunDirection, tint) {
     const amount=tint.urban;
     s={...s,stars:1-.986*amount,horizon:c(s.horizon).lerp(c('#625253'),amount*.63),top:c(s.top).lerp(c('#191d2c'),amount)};
   }
-  if (weather === 'sunny' && tint) s = { ...s, top: tint.top ?? s.top, horizon: tint.horizon ?? s.horizon, ground: tint.ground ?? s.ground, cloud: tint.cloud ?? s.cloud, sunPower: tint.sunPower ?? s.sunPower, sun: tint.sunPower ? [1.0, 0.72, 0.45] : s.sun };      // morning and evening skies
-  if(weather==='sunny' && tint?.clearDay && !tint.sunPower && tint.cover<.52){
-    s={...s,top:'#366eac',horizon:'#e6eff5'};
+  const twilightWeight=tint?.solar ? 1-T.MathUtils.smoothstep(tint.solar.altitude,3,12) : tint?.sunPower ? 1 : 0;
+  if (weather === 'sunny' && tint) s = { ...s, top: tint.top ?? s.top, horizon: tint.horizon ?? s.horizon, ground: tint.ground ?? s.ground, cloud: tint.cloud ?? s.cloud, sunPower: tint.solar ? T.MathUtils.lerp(s.sunPower,.9,twilightWeight) : tint.sunPower ?? s.sunPower, sun: s.sun.map((v,i)=>T.MathUtils.lerp(v,[1.0,.72,.45][i],twilightWeight)) };
+  if(weather==='sunny' && tint?.clearDay && tint.cover<.52){
+    s={...s,top:c(s.top).lerp(c('#366eac'),1-twilightWeight),horizon:c(s.horizon).lerp(c('#e6eff5'),1-twilightWeight)};
   }
   return {
+    moonDirection:{value:new T.Vector3(...(tint?.moon?.direction || [0,-1,0]))},
+    moonRadius:{value:tint?.moon?.radius || 0},moonFraction:{value:tint?.moon?.fraction || 0},
     naturalSky:{value:tint?.natural ? 1 : 0},
-    duskScatter:{value:weather==='sunny' && tint?.clearDay && tint.sunPower ? 1 : 0},
-    clearAir: { value: weather === 'sunny' && tint?.clearDay && !tint.sunPower && tint.cover < .52 ? .92 : 0 },
+    duskScatter:{value:weather==='sunny' && tint?.clearDay ? twilightWeight : 0},
+    clearAir: { value: weather === 'sunny' && tint?.clearDay && tint.cover < .52 ? .92*(1-twilightWeight) : 0 },
     topColor: { value: c(s.top) }, horizonColor: { value: c(s.horizon) }, groundColor: { value: c(s.ground) }, cloudColor: { value: c(s.cloud) },
     sunColor: { value: new T.Color().fromArray(s.sun) }, sunDirection: { value: sunDirection.clone().normalize() },
-    cover: { value: tint?.cover ?? CLOUDS.cover[weather] ?? s.cover }, sunPower: { value: s.sunPower }, stars: { value: s.stars }, time: WIND.time, cloudRun: WIND.run, highCloud: { value: tint?.high ?? CLOUDS.high[weather] ?? 0 },
+    cover: { value: tint?.cover ?? CLOUDS.cover[weather] ?? s.cover }, sunPower: { value: tint?.solar && !tint.solar.aboveHorizon ? 0 : s.sunPower }, stars: { value: s.stars }, time: WIND.time, cloudRun: WIND.run, highCloud: { value: tint?.high ?? CLOUDS.high[weather] ?? 0 },
   };
 }
 
@@ -203,6 +233,7 @@ export function createSkyDome(renderer, weather, sunDirection = new T.Vector3(-2
   envMesh.scale.setScalar(50); envScene.add(envMesh);
   const bake = () => { const pmrem = new T.PMREMGenerator(renderer), made = pmrem.fromScene(envScene, 0, 0.1, 100); pmrem.dispose(); return made; };
   let target = bake();
+  const initialPower=material.uniforms.sunPower.value||tint?.sunPower||SKY[weather]?.sunPower||.5;
 
   return {
     mesh,
@@ -210,6 +241,23 @@ export function createSkyDome(renderer, weather, sunDirection = new T.Vector3(-2
     /** v8.99: after the picture was lost and given back (the graphics card took everything away): the sky's light, painted again */
     rebake() { target.dispose(); target = bake(); return target.texture; },
     intensity: { sunny: 0.5, rain: 0.55, snow: 0.6, night: 0.3 }[weather] ?? 0.5,
+    // No PMREM allocation while dragging. Re-bake the reflections once
+    // the user releases the slider.
+    paint(nextWeather,direction,nextTint) {
+      const incoming=uniformsFor(nextWeather,direction,nextTint);
+      for(const key of Object.keys(incoming))material.uniforms[key].value=incoming[key].value;
+      setClouds(nextWeather,direction);
+    },
+    pointAt(direction,lit,moon) {
+      if(moon){
+        material.uniforms.moonDirection.value.fromArray(moon.direction);
+        material.uniforms.moonRadius.value=moon.radius;
+        material.uniforms.moonFraction.value=moon.fraction;
+      }
+      material.uniforms.sunDirection.value.copy(direction);
+      material.uniforms.sunPower.value=lit?initialPower:0;
+      setClouds(weather,direction);
+    },
     update(camera) { mesh.position.copy(camera.position); },
     dispose() { target.dispose(); material.dispose(); mesh.geometry.dispose(); },
   };

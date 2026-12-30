@@ -1,5 +1,16 @@
 # Changelog / 変更の記録
 
+## 0.4.0
+
+Walk through a town with Takanyan, a built-in figure or your own GLB.
+The same playable ZIP targets GitHub Releases and itch.io.
+Inspect building heights and their sources, filter estimates, and overlay CSV or GeoJSON.
+The real finish adds wet pavement reflections, shop lighting, more detailed trees and improved station approaches in Shibuya and Chofu.
+
+好きなGLBやたかにゃんで街を歩き、建物の高さと出典を調べられるようになりました。
+推定した高さを除いて検索したり、CSVやGeoJSONを街に重ねたりできます。
+雨上がりの路面と店内の光、樹木、渋谷の交差点、調布のバス乗り場を改良しました。
+
 ## 0.3.0 (2026-12-14)
 
 Where several boarding points form a station plaza, the real finish uses mapped paths and bus lanes to place tactile paving, planted seating and waiting shelters.

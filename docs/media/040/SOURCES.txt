@@ -1,0 +1,60 @@
+HakoniwaCity 0.4.0 / Browser captures with scripted cameras.
+Takanyan © Takafumi Nakanishi. Taka motion adapted for Takanyan, CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+Kamakurakoko-mae: OpenFreeMap © OpenMapTiles · © OpenStreetMap contributors, GSI Japan DEM10B and DEM5A (processed).
+Sources for bundled maps follow. This gallery uses Koenji, Ueno, Asakusa, Miyajima and Kiyomizu-dera.
+
+Koenji / 高円寺
+OpenFreeMap © OpenMapTiles · © OpenStreetMap contributors https://www.openstreetmap.org/copyright
+GSI Japan elevation tiles (DEM5A), processed / 国土地理院 標高タイルを加工 https://maps.gsi.go.jp/development/ichiran.html
+PLATEAU-Ortho 2023 / 国土地理院 (屋根色と植生を推定 / adapted, CC BY 4.0) https://docs.plateauview.mlit.go.jp/datasets/ortho/
+PLATEAU 杉並区 2025 53394541, 中野区 2025 53394542, 杉並区 2025 53394542 (加工 / adapted, CC BY 4.0) https://docs.plateauview.mlit.go.jp/datasets/citygml/
+東京都デジタルツイン実現プロジェクト 区部点群データ（東京都）高さ推定 / adapted, CC BY 4.0 https://www.geospatial.jp/ckan/dataset/tokyopc-23ku-2024
+https://opendatacommons.org/licenses/odbl/1-0/
+https://creativecommons.org/licenses/by/4.0/
+
+
+Ueno and Asakusa / 上野・浅草
+OpenFreeMap © OpenMapTiles · © OpenStreetMap contributors https://www.openstreetmap.org/copyright
+GSI Japan elevation tiles (DEM10B, DEM5A), processed / 国土地理院 標高タイルを加工 https://maps.gsi.go.jp/development/ichiran.html
+PLATEAU 3D City Model / 国土交通省 Project PLATEAU 台東区 2025年度（建築物・植生を加工）
+https://www.mlit.go.jp/plateau/ https://api.plateauview.mlit.go.jp/datacatalog/citygml/m:53394653
+CityGML 13106, 53394651, 53394652, 53394661, 53394662, 53394653. Heights, roof planes, tree positions, dimensions and species adapted.
+PLATEAU-Ortho 2023 / 国土地理院（屋根色・緑被・地面の推定に加工）https://docs.plateauview.mlit.go.jp/datasets/ortho/
+Under CC BY 4.0 https://creativecommons.org/licenses/by/4.0/ . Renderings are independent reconstructions.
+東京都デジタルツイン実現プロジェクト 区部点群データ（東京都）を加工して上野の本館の屋根形状を推定。
+Tokyo Metropolitan Government, 2024 Tokyo wards point cloud, adapted. https://www.geospatial.jp/ckan/dataset/tokyopc-23ku-2024
+https://www.tnm.jp/modules/r_free_page/index.php?id=411&lang=ja
+Architectural references / 建築資料 https://www.tnm.jp/modules/r_free_page/index.php?id=2067&lang=ja
+https://www.senso-ji.jp/guide/ https://asakusajinja.jp/asakusajinja/about/ https://kunishitei.bunka.go.jp/heritage/detail/102/549
+宮島 / Miyajima. OpenStreetMap contributors (ODbL), OpenFreeMap / OpenMapTiles, GSI Japan DEM5A and DEM10B, adapted.
+https://maps.gsi.go.jp/development/ichiran.html https://www.miyajima.or.jp/sightseeing/ss_itsukushima.html
+https://www.miyajima.or.jp/sightseeing/ss_ootorii.html https://online.bunka.go.jp/heritages/detail/148361
+https://kunishitei.bunka.go.jp/heritage/detail/102/3165
+
+清水寺、伏見稲荷大社、東大寺 / Kiyomizu-dera, Fushimi Inari Taisha and Todai-ji
+OpenFreeMap © OpenMapTiles · © OpenStreetMap contributors (ODbL), map extracts and OSM features adapted. https://www.openstreetmap.org/copyright
+国土地理院 標高タイルを加工 / GSI Japan DEM10B and DEM5A, processed. https://maps.gsi.go.jp/development/ichiran.html
+清水寺、伏見稲荷大社 / Kyoto. 国土交通省 Project PLATEAU 京都市 2025年度 3D都市モデルの建築物の位置と高さを加工。
+Adapted building positions and heights. CityGML 26100, LOD1. CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+https://api.plateauview.mlit.go.jp/datacatalog/citygml/m:52353692 https://api.plateauview.mlit.go.jp/datacatalog/citygml/m:52353661
+参道に沿った鳥居の本数と間隔は推定 / The number and spacing of torii along mapped paths are inferred. https://www.openstreetmap.org/way/260121328 https://www.openstreetmap.org/way/377968455
+Architectural references / 建築資料 https://www.kiyomizudera.or.jp/read/清水寺の舞台裏 https://kunishitei.bunka.go.jp/heritage/detail/102/1729
+https://kunishitei.bunka.go.jp/bsys/maindetails/102/00004717 https://kunishitei.bunka.go.jp/heritage/detail/102/00004716
+https://www.todaiji.or.jp/information/daibutsuden/ https://kunishitei.bunka.go.jp/heritage/detail/102/2438 https://online.bunka.go.jp/heritages/detail/189016
+Maps and title images / 収録地図と起動画面の出典
+The eight images are in-engine views based on the included maps. The building, landscape details and time of day are reconstructions.
+The OpenStreetMap-derived data are available in koenji.json, ueno.json, asakusa.json, miyajima.json, kiyomizu.json, fushimi.json, todaiji.json, horyuji.json under the ODbL. https://opendatacommons.org/licenses/odbl/1-0/
+
+法隆寺 / Horyu-ji. OpenFreeMap © OpenMapTiles · © OpenStreetMap contributors (ODbL). https://www.openstreetmap.org/copyright
+GSI Japan elevation tiles (DEM10B, DEM5A), processed. https://maps.gsi.go.jp/development/ichiran.html
+Architectural evidence: https://kunishitei.bunka.go.jp/heritage/detail/102/2681 https://kunishitei.bunka.go.jp/heritage/detail/102/2682 https://online.bunka.go.jp/heritages/detail/190523
+Heights: AIJ 2001 annual conference abstract 21211, Table 1: https://uotushaji.co.jp/bunken/1.pdf#page=2
+Title image is an in-engine reconstruction. Ground dimensions and many architectural details are inferred.
+
+浅草・上野の道路街路樹 / Tokyo metropolitan road tree inventory. 東京都建設局 23区街路樹データ、台東区は令和5年度調査。CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+https://spec.api.metro.tokyo.lg.jp/spec/t000014d2000000029-d9778d0a279f60640ad6ce0f800855b4-0
+https://www.opendata.metro.tokyo.lg.jp/kensetsu/tokyo_gairoju.csv
+Asakusa and Ueno map extents clipped offline; unique spatial matches supplement existing PLATEAU crowns, safe unmatched surveyed positions may be added, unobserved locations retain procedural data. Not a complete inventory of all trees.
+
+清水寺仁王門・三重塔 / Kiyomizu Nio-mon and three-storied pagoda: independently reconstructed from published descriptions and map footprints. https://www.kiyomizudera.or.jp/map.php https://kunishitei.bunka.go.jp/bsys/maindetails/102/1730 https://kunishitei.bunka.go.jp/heritage/detail/102/1734
+浅草寺大提灯 / Sensoji lanterns: independently drawn brush-style glyphs, with reference to official descriptions; no photograph or font outline copied. https://www.senso-ji.jp/guide/guide01.html https://www.senso-ji.jp/guide/guide03.html https://www.senso-ji.jp/guide/guide04.html
