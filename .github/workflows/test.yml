@@ -7,6 +7,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      # Match the browser import map used by the standalone build.
+      - run: npm install --ignore-scripts --no-save --no-package-lock --no-audit --no-fund three@0.180.0
       - run: node tools/make-demo.mjs
       - run: node tests/smoke.mjs
       - run: node tools/build-single.mjs
